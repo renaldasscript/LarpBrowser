@@ -7,6 +7,8 @@ const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
 const https = require('node:https');
+const { execFile } = require('node:child_process');
+const zlib = require('node:zlib');
 
 app.setName('LarpBrowser');
 
@@ -254,7 +256,7 @@ async function applyUpdate() {
     if (!asset) return { ok: false, output: `Download failed: ${lastErr && lastErr.message ? lastErr.message : lastErr}` };
     sendUpdateProgress({ state: 'installing', name: asset.name });
 
-    const quitSoon = () => setTimeout(() => app.quit(), 600);
+    const quitSoon = () => setTimeout(() => app.quit(), 1500);
     if (process.platform === 'win32') {
       const q = (p) => `'${String(p).replace(/'/g, "''")}'`;
       let script;
@@ -276,8 +278,11 @@ async function applyUpdate() {
       }
       const helper = path.join(dir, 'apply-update.ps1');
       fs.writeFileSync(helper, script);
-      const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper], { detached: true, stdio: 'ignore', windowsHide: true });
-      child.unref();
+      await new Promise((resolve) => {
+        const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper], { detached: true, stdio: 'ignore', windowsHide: true });
+        child.on('error', () => resolve());
+        child.on('spawn', () => { child.unref(); resolve(); });
+      });
       quitSoon();
       return { ok: true, output: `Updating to ${releaseTag} (${asset.name})… LarpBrowser will close and reopen.` };
     }
@@ -285,16 +290,22 @@ async function applyUpdate() {
       const helper = path.join(dir, 'apply-update.sh');
       const q = (p) => `'${String(p).replace(/'/g, `'\\''`)}'`;
       fs.writeFileSync(helper, ['sleep 2', `cp ${q(dest)} ${q(process.env.APPIMAGE)}`, `chmod +x ${q(process.env.APPIMAGE)}`, `nohup ${q(process.env.APPIMAGE)} >/dev/null 2>&1 &`].join('\n'));
-      const child = spawn('bash', [helper], { detached: true, stdio: 'ignore' });
-      child.unref();
+      await new Promise((resolve) => {
+        const child = spawn('bash', [helper], { detached: true, stdio: 'ignore' });
+        child.on('error', () => resolve());
+        child.on('spawn', () => { child.unref(); resolve(); });
+      });
       quitSoon();
       return { ok: true, output: `Updating to ${releaseTag}… LarpBrowser will close and reopen.` };
     }
     if (process.platform === 'linux') {
       const r = await runCommand('pkexec', ['apt-get', 'install', '-y', dest], 240000);
       if (!r.ok) return { ok: false, output: `Install failed: ${r.output}` };
-      const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore' });
-      child.unref();
+      await new Promise((resolve) => {
+        const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore' });
+        child.on('error', () => resolve());
+        child.on('spawn', () => { child.unref(); resolve(); });
+      });
       quitSoon();
       return { ok: true, output: `Updated to ${releaseTag}. Relaunching…` };
     }
@@ -302,6 +313,107 @@ async function applyUpdate() {
   } catch (err) {
     return { ok: false, output: String(err && err.message ? err.message : err) };
   }
+}
+// ---------- Chrome extensions (.crx / unpacked) ----------
+function sanitizeExtName(name) {
+  return String(name || 'extension').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'extension';
+}
+function parseCrx(buffer) {
+  if (buffer.length < 12 || buffer.toString('ascii', 0, 4) !== 'Cr24') throw new Error('Not a .crx file');
+  const version = buffer.readUInt32LE(4);
+  let headerLen = 0;
+  if (version === 3) headerLen = buffer.readUInt32LE(8);
+  else if (version === 2) headerLen = buffer.readUInt32LE(8) + buffer.readUInt32LE(12);
+  else throw new Error(`Unsupported .crx version ${version}`);
+  const zipStart = 12 + headerLen;
+  return buffer.subarray(zipStart);
+}
+function writeZipEntry(dest, entry) {
+  const outPath = path.join(dest, entry.name);
+  const lower = outPath.toLowerCase();
+  if (lower !== dest.toLowerCase() && !lower.startsWith(`${dest.toLowerCase()}${path.sep}`)) throw new Error(`Unsafe zip entry: ${entry.name}`);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, entry.data);
+}
+function unzipBuffer(buffer, dest) {
+  return new Promise((resolve, reject) => {
+    const tmpZip = path.join(app.getPath('temp'), `larp-crx-${process.pid}-${Date.now()}.zip`);
+    fs.writeFileSync(tmpZip, buffer);
+    const done = (err) => { try { fs.unlinkSync(tmpZip); } catch { /* gone */ } err ? reject(err) : resolve(); };
+    if (process.platform === 'win32') {
+      execFile('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${tmpZip.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`], (err) => done(err));
+    } else {
+      execFile('unzip', ['-o', '-q', tmpZip, '-d', dest], (err) => done(err));
+    }
+  });
+}
+async function unzipCrxBuffer(buffer, dest) {
+  const zip = parseCrx(buffer);
+  if (typeof buffer._larpNote !== 'string') {
+    // JSZip not bundled: use OS tools (Expand-Archive on Windows, unzip elsewhere).
+  }
+  await unzipBuffer(zip, dest);
+}
+function storeExtensionManifest(dir) {
+  const manifestPath = path.join(dir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) throw new Error('manifest.json not found in extension');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  return manifest;
+}
+function extRuntimeShim(extId) {
+  return `(function(){try{
+  var ID=${JSON.stringify(extId)};
+  window.chrome=window.chrome||{}; window.browser=window.browser||window.chrome;
+  chrome.runtime=chrome.runtime||{};
+  chrome.runtime.id=ID;
+  chrome.runtime.getURL=function(p){return 'chrome-extension://'+ID+'/'+String(p||'').replace(/^\\//,'');};
+  chrome.runtime.getManifest=function(){return window.__larpManifest||{};};
+  chrome.runtime.onMessage=chrome.runtime.onMessage||{addListener:function(){},removeListener:function(){}};
+  chrome.runtime.sendMessage=function(){};
+  chrome.storage=chrome.storage||{};
+  ['local','sync','session'].forEach(function(area){
+    chrome.storage[area]=chrome.storage[area]||{
+      get:function(k,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');var out={};if(k==null)out=all;else if(Array.isArray(k))k.forEach(function(x){if(x in all)out[x]=all[x];});else if(typeof k==='string'){if(k in all)out[k]=all[k];}else if(typeof k==='object'){Object.keys(k).forEach(function(x){out[x]=x in all?all[x]:k[x];});}if(typeof cb==='function')cb(out);return Promise.resolve(out);}catch(e){if(typeof cb==='function')cb({});return Promise.resolve({});}},
+      set:function(obj,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');Object.assign(all,obj||{});localStorage.setItem('larp.ext.'+ID+'.'+area,JSON.stringify(all));}catch(e){}if(typeof cb==='function')cb();},
+      remove:function(k,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');(Array.isArray(k)?k:[k]).forEach(function(x){delete all[x];});localStorage.setItem('larp.ext.'+ID+'.'+area,JSON.stringify(all));}catch(e){}if(typeof cb==='function')cb();},
+      clear:function(cb){try{localStorage.removeItem('larp.ext.'+ID+'.'+area);}catch(e){}if(typeof cb==='function')cb();}
+    };
+  });
+  chrome.tabs=chrome.tabs||{query:function(q,cb){if(typeof cb==='function')cb([]);return Promise.resolve([]);},create:function(){},sendMessage:function(){}};
+  window.__larpManifest=window.__larpManifest||{};
+}catch(e){}})();`;
+}
+async function extInjectForUrl(url) {
+  const cfg = readConfig();
+  const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  const enabled = list.filter((e) => e && e.enabled !== false && e.dir && fs.existsSync(path.join(e.dir, 'manifest.json')));
+  if (!enabled.length) return null;
+  const scripts = [];
+  try {
+    const parsed = new URL(url);
+    for (const ext of enabled) {
+      const manifest = storeExtensionManifest(ext.dir);
+      const shim = extRuntimeShim(ext.id);
+      for (const cs of manifest.content_scripts || []) {
+        const matches = cs.matches || [];
+        const hit = matches.some((m) => {
+          if (m === '<all_urls>') return true;
+          try {
+            const u = new URL(m.replace('*://', 'https://').replace('/*', '/'));
+            return u.hostname.replace(/^\*\./, '') === parsed.hostname || parsed.hostname.endsWith(`.${u.hostname.replace(/^\*\./, '')}`);
+          } catch { return false; }
+        });
+        if (!hit) continue;
+        scripts.push(`window.__larpManifest=${JSON.stringify(manifest)};`);
+        scripts.push(shim);
+        for (const jsFile of cs.js || []) {
+          const jsPath = path.join(ext.dir, jsFile);
+          if (fs.existsSync(jsPath)) scripts.push(fs.readFileSync(jsPath, 'utf8'));
+        }
+      }
+    }
+  } catch { return null; }
+  return scripts.join('\n;\n') || null;
 }
 async function applyProxy(config) {
   const mode = PROXY_MODES.has(config.proxyMode) ? config.proxyMode : 'system';
@@ -528,6 +640,71 @@ function registerIpc() {
   ipcMain.handle('tor-stop', async () => torStop());
   ipcMain.handle('apply-update', async () => applyUpdate());
   ipcMain.handle('get-latest-tag', async () => resolveLatestTag());
+  ipcMain.handle('ext-list', async () => {
+    const cfg = readConfig();
+    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter(Boolean);
+    return list.map((e) => {
+      let name = e.name || e.id; let version = e.version || ''; let desc = '';
+      try {
+        const m = storeExtensionManifest(e.dir);
+        name = m.name || name; version = m.version || version; desc = m.description || '';
+      } catch { /* keep stored */ }
+      return { id: e.id, name, version, desc, dir: e.dir, enabled: e.enabled !== false };
+    });
+  });
+  ipcMain.handle('ext-toggle', async (e, id) => {
+    const cfg = readConfig();
+    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).map((x) => x && x.id === id ? { ...x, enabled: !(x.enabled !== false) } : x);
+    writeConfig({ extensions: list });
+    return { ok: true };
+  });
+  ipcMain.handle('ext-remove', async (e, id) => {
+    const cfg = readConfig();
+    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.id !== id);
+    writeConfig({ extensions: list });
+    return { ok: true };
+  });
+  ipcMain.handle('ext-install-url', async (e, url) => {
+    const raw = String(url || '').trim();
+    if (!raw) return { ok: false, output: 'Paste a .crx URL first.' };
+    const m = raw.match(/chromewebstore\.google\.com\/detail\/(?:[^/]+\/)?([a-p]{32})/i) || raw.match(/\/detail\/([a-p]{32})/i);
+    const crxUrl = m
+      ? `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=49.0&acceptformat=crx3&x=id%3D${m[1]}%26installsource%3Dondemand%26uc`
+      : raw;
+    const id = m ? m[1] : `url-${Date.now().toString(36)}`;
+    const dir = path.join(app.getPath('userData'), 'extensions', id);
+    fs.mkdirSync(dir, { recursive: true });
+    const crxPath = path.join(dir, `${id}.crx`);
+    await downloadFile(crxUrl, crxPath, () => {});
+    const buffer = fs.readFileSync(crxPath);
+    await unzipCrxBuffer(buffer, dir);
+    const manifest = storeExtensionManifest(dir);
+    const cfg = readConfig();
+    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.id !== id);
+    list.push({ id, name: manifest.name || id, version: manifest.version || '', dir, enabled: true });
+    writeConfig({ extensions: list });
+    return { ok: true, output: `Installed ${manifest.name || id} (${manifest.version || ''}). Reload any open tab to activate its content scripts.` };
+  });
+  ipcMain.handle('ext-install-file', async (e, payload) => {
+    const name = sanitizeExtName(payload && payload.name ? payload.name : 'extension');
+    const b64 = payload && typeof payload.data === 'string' ? payload.data : '';
+    if (!b64) return { ok: false, output: 'No file data received.' };
+    let buffer;
+    try { buffer = Buffer.from(b64, 'base64'); } catch { return { ok: false, output: 'Could not decode the file.' }; }
+    let id = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const dir = path.join(app.getPath('userData'), 'extensions', `${id || 'ext'}-${Date.now().toString(36)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const isCrx = buffer.length >= 4 && buffer.toString('ascii', 0, 4) === 'Cr24';
+    if (isCrx) await unzipCrxBuffer(buffer, dir);
+    else await unzipBuffer(buffer, dir);
+    const manifest = storeExtensionManifest(dir);
+    const cfg = readConfig();
+    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.dir !== dir);
+    const finalId = manifest.key ? id || name : (id || name);
+    list.push({ id: finalId, name: manifest.name || name, version: manifest.version || '', dir, enabled: true });
+    writeConfig({ extensions: list });
+    return { ok: true, output: `Installed ${manifest.name || name} (${manifest.version || ''}). Reload any open tab to activate its content scripts.` };
+  });
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();
@@ -539,6 +716,13 @@ app.on('web-contents-created', (event, contents) => {
   const type = contents.getType();
   if (type !== 'window' && type !== 'webview') return;
   applyWebRtcPolicy(contents);
+  contents.on('dom-ready', async () => {
+    if (contents.getType() !== 'webview') return;
+    const url = contents.getURL();
+    if (!/^https?:/i.test(url)) return;
+    const code = await extInjectForUrl(url).catch(() => null);
+    if (code) { try { await contents.executeJavaScript(code); } catch { /* page CSP; ignore */ } }
+  });
   contents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     const action = shortcutFor(input);

@@ -88,6 +88,24 @@ Settings (gear button, or `Ctrl+,`) — every change applies live and persists:
 - Encrypted bookmark vault: AES-256-GCM, PBKDF2-SHA256 (250k rounds).
 - One-click clear of cookies/cache/site data.
 
+## Chrome extensions
+
+Click the extensions (layers) toolbar button, or Settings → Chrome extensions:
+
+- Paste a **Chrome Web Store page link** (it fetches the official `.crx`) or a
+  direct `.crx` URL, or pick a local **`.crx` / unzipped-extension `.zip`** file.
+- Installed extensions live in your profile's `extensions/` folder and load on
+  every launch. **Content scripts run in matching tabs** (reload a tab after
+  installing) with a `chrome.*` shim: `runtime.getURL/getManifest`,
+  `storage.local/sync/session` (persisted), plus stubs for `tabs`/messaging.
+- **Honest limits:** this is Electron/Chromium without the full Chrome
+  extension runtime — **MV3 service workers, action/options popups,
+  `declarativeNetRequest` rule APIs, and native messaging do not run.**
+  Content-script extensions (dark-mode toggles, redirectors, simple cleaners)
+  work; extensions that need background pages/popups won't fully function.
+  Only install extensions you trust — they run inside pages like any other
+  content script.
+
 ## VPN & onion routing (super OPSEC)
 
 Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):

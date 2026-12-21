@@ -32,6 +32,7 @@
     </div>
     <button id="update-pill" class="update-pill checking" title="Checking for updates…"><span class="update-dot"></span><span id="update-pill-label">Checking…</span></button>
     <button id="vpn-btn" class="vpn-pill" title="VPN & onion routing"><span class="vpn-dot"></span><span id="vpn-btn-label">No VPN</span></button>
+    <button id="ext-btn" class="iconbtn" title="Extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>
     <button id="profile-btn" class="avatar" title="Sign in">?</button>
     <button id="btn-settings" class="iconbtn" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg></button>
   </div>
@@ -204,6 +205,15 @@
     <label class="row"><span>Strip Referer &amp; forwarded-IP headers</span><input id="opsec-strip-referer" type="checkbox"/></label>
     <label class="row"><span>Clear all browsing data on quit</span><input id="opsec-clear-quit" type="checkbox"/></label>
 
+    <h3 class="modal-h">Proton VPN — step by step (works in this panel)</h3>
+    <ol class="fineprint vpn-steps">
+      <li>Press <strong>Create account</strong> below (or Sign in if you already have Proton) — it opens in a tab on Proton's own site.</li>
+      <li>Finish signup/sign-in <em>there</em> (your password never touches LarpBrowser).</li>
+      <li>Press <strong>WireGuard config</strong> below → in Proton's dashboard choose a server/country and download the `.conf`.</li>
+      <li>Back here: name the profile, paste or import the `.conf`, press <strong>Connect</strong> (Windows shows a UAC prompt; Linux asks for sudo). If WireGuard itself isn't installed, the output box below tells you the exact install command.</li>
+    </ol>
+    <button id="vpn-install-help" class="btn">Show WireGuard install help</button>
+
     <h3 class="modal-h">VPN account</h3>
     <p class="fineprint">1) Pick a provider. 2) Create the account / sign in — that opens in a tab on the provider's own site; your password is never typed into LarpBrowser. 3) Download a WireGuard config from their account area. 4) Paste/import it below and press Connect.</p>
     <label class="lbl">Provider<select id="vpn-provider-select" class="field"></select></label>
@@ -312,6 +322,15 @@
       </div>
     </section>
 
+    <section class="setting"><h3>Chrome extensions</h3>
+      <p class="fineprint">Install from a Chrome Web Store page link, a direct `.crx` URL, or a local `.crx` / extension folder zip. Content scripts + a `chrome.*` runtime/storage shim run in tabs (reload a tab after installing). MV3 service workers and action popups are not supported in this build — see README.</p>
+      <label class="lbl">Web Store page or .crx URL<input id="ext-url" class="field" type="text" placeholder="https://chromewebstore.google.com/detail/... or https://example.com/ext.crx"/></label>
+      <button id="ext-install-url-btn" class="btn primary">Install from URL</button>
+      <label class="btn filebtn">Install .crx / .zip file<input id="ext-file" type="file" accept=".crx,.zip,application/octet-stream"hidden/></label>
+      <div id="ext-list" class="ext-list"></div>
+      <p class="fineprint" id="ext-status">No extensions installed yet.</p>
+    </section>
+
     <section class="setting"><h3>Updates</h3>
       <p class="fineprint" id="app-version-text">Current version: …</p>
       <button id="btn-check-updates" class="btn">Check for updates</button>
@@ -327,7 +346,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.3.3 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.4.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

@@ -50,7 +50,8 @@ const el = {};
  'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
  'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
  'update-pill','update-pill-label',
- 'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status',
+ 'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status','vpn-install-help',
+ 'ext-btn','ext-url','ext-install-url-btn','ext-file','ext-list','ext-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -841,6 +842,60 @@ function renderVpnAccountStatus() {
     : `No account label saved for ${provider.name} yet.`;
   el.vpnProviderNote.textContent = provider.note;
 }
+// ---------- extensions UI ----------
+async function renderExtensions() {
+  if (!el.extList) return;
+  let list = [];
+  try { list = await window.larp.extList(); } catch { list = []; }
+  el.extList.replaceChildren(...list.map((ext) => {
+    const row = document.createElement('div'); row.className = 'ext-row';
+    const info = document.createElement('div'); info.className = 'ext-info';
+    const name = document.createElement('strong'); name.textContent = ext.name || ext.id;
+    const meta = document.createElement('span'); meta.className = 'ext-meta';
+    meta.textContent = `${ext.version ? `v${ext.version} · ` : ''}${ext.enabled ? 'enabled' : 'disabled'}`;
+    info.append(name, meta);
+    const toggle = document.createElement('button'); toggle.className = 'btn inline'; toggle.textContent = ext.enabled ? 'Disable' : 'Enable';
+    toggle.addEventListener('click', async () => { await window.larp.extToggle(ext.id); await renderExtensions(); });
+    const remove = document.createElement('button'); remove.className = 'btn danger inline'; remove.textContent = 'Remove';
+    remove.addEventListener('click', async () => { await window.larp.extRemove(ext.id); await renderExtensions(); });
+    row.append(info, toggle, remove);
+    return row;
+  }));
+  el.extStatus.textContent = list.length ? `${list.length} extension(s) installed. Reload open tabs to activate new ones.` : 'No extensions installed yet.';
+}
+async function installExtFromUrl() {
+  const url = el.extUrl.value.trim();
+  if (!url) { showToast('Paste a Web Store link or .crx URL first', true); return; }
+  el.extStatus.textContent = 'Downloading extension…';
+  const r = await window.larp.extInstallUrl(url);
+  if (r.ok) { showToast('Extension installed'); }
+  else showToast(`Install failed: ${r.output || 'unknown error'}`, true);
+  el.extStatus.textContent = r.output || '';
+  await renderExtensions();
+}
+el.extInstallUrlBtn.addEventListener('click', () => { void installExtFromUrl(); });
+el.extFile.addEventListener('change', async () => {
+  const file = el.extFile.files && el.extFile.files[0];
+  if (!file) return;
+  el.extStatus.textContent = `Installing ${file.name}…`;
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buf.length; i += CHUNK) binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+  const r = await window.larp.extInstallFile({ name: file.name.replace(/\.(crx|zip)$/i, ''), data: btoa(binary) });
+  if (r.ok) showToast('Extension installed');
+  else showToast(`Install failed: ${r.output || 'unknown error'}`, true);
+  el.extStatus.textContent = r.output || '';
+  el.extFile.value = '';
+  await renderExtensions();
+});
+el.extBtn.addEventListener('click', () => toggleSettings(true));
+el.vpnInstallHelp.addEventListener('click', () => {
+  const isWin = /win/i.test(navigator.platform || '');
+  wgOutput(isWin
+    ? 'Install WireGuard for Windows from https://www.wireguard.com/install/ (Run the installer, approve UAC), then come back here: paste your Proton .conf above and press Connect. LarpBrowser relaunches the tunnel service via UAC — no terminal needed.'
+    : 'Install WireGuard:  sudo apt install wireguard resolvconf   (Arch: sudo pacman -S wireguard-tools) — then paste your Proton .conf above and press Connect; you will be asked for your password (pkexec).');
+});
 function renderVpnProviders() {
   el.vpnProviderSelect.replaceChildren(...VPN_PROVIDERS.map((p) => {
     const opt = document.createElement('option');
@@ -1302,6 +1357,7 @@ renderVaultUi();
 createTab();
 renderWgProfiles();
 renderVpnProviders();
+void renderExtensions();
 checkForUpdates(false);
 setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 30 * 60 * 1000);
 window.addEventListener('focus', () => {
