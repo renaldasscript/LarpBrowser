@@ -190,16 +190,68 @@ function pickUpdateAsset(release) {
 function sendUpdateProgress(payload) {
   if (win && !win.isDestroyed()) win.webContents.send('update-progress', payload);
 }
+function httpsResolveFinalUrl(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'LarpBrowser' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        resolve(httpsResolveFinalUrl(new URL(res.headers.location, url).toString()));
+        return;
+      }
+      res.on('data', () => {});
+      res.on('end', () => resolve(url));
+      res.resume();
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('Request timed out')));
+  });
+}
+async function resolveLatestTag() {
+  const finalUrl = await httpsResolveFinalUrl('https://github.com/renaldasscript/LarpBrowser/releases/latest');
+  const m = finalUrl.match(/\/tag\/(v[^/]+)/);
+  if (!m) throw new Error(`Could not resolve latest release tag from ${finalUrl}`);
+  return m[1];
+}
 async function applyUpdate() {
   try {
     sendUpdateProgress({ state: 'downloading', percent: 0 });
-    const release = await httpsGetJson('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest');
-    const asset = pickUpdateAsset(release);
-    if (!asset) return { ok: false, output: 'No downloadable update asset for this platform in the latest release.' };
+    let releaseTag = '';
+    let candidates = [];
+    try {
+      releaseTag = await resolveLatestTag();
+      const ver = releaseTag.replace(/^v/, '');
+      const names = process.platform === 'win32'
+        ? (/portable/i.test(process.execPath)
+          ? [`LarpBrowser-${ver}-portable.exe`, `LarpBrowser-Setup-${ver}.exe`]
+          : [`LarpBrowser-Setup-${ver}.exe`, `LarpBrowser-${ver}-portable.exe`])
+        : process.env.APPIMAGE
+          ? [`LarpBrowser-${ver}.x86_64.AppImage`, `LarpBrowser-${ver}.amd64.deb`]
+          : [`LarpBrowser-${ver}.amd64.deb`, `LarpBrowser-${ver}.x86_64.AppImage`];
+      candidates = names.map((name) => ({
+        name,
+        browser_download_url: `https://github.com/renaldasscript/LarpBrowser/releases/download/${releaseTag}/${name}`,
+      }));
+    } catch {
+      const release = await httpsGetJson('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest');
+      releaseTag = release.tag_name || '';
+      const picked = pickUpdateAsset(release);
+      if (picked) candidates = [picked];
+    }
+    if (!candidates.length) return { ok: false, output: 'No downloadable update asset for this platform in the latest release.' };
     const dir = path.join(app.getPath('userData'), 'updates');
     fs.mkdirSync(dir, { recursive: true });
-    const dest = path.join(dir, asset.name);
-    await downloadFile(asset.browser_download_url, dest, (percent) => sendUpdateProgress({ state: 'downloading', percent, name: asset.name }));
+    let asset = null;
+    let dest = null;
+    let lastErr = null;
+    for (const cand of candidates) {
+      try {
+        const candDest = path.join(dir, cand.name);
+        // eslint-disable-next-line no-await-in-loop
+        await downloadFile(cand.browser_download_url, candDest, (percent) => sendUpdateProgress({ state: 'downloading', percent, name: cand.name }));
+        asset = cand; dest = candDest; break;
+      } catch (err) { lastErr = err; }
+    }
+    if (!asset) return { ok: false, output: `Download failed: ${lastErr && lastErr.message ? lastErr.message : lastErr}` };
     sendUpdateProgress({ state: 'installing', name: asset.name });
 
     const quitSoon = () => setTimeout(() => app.quit(), 600);
@@ -227,7 +279,7 @@ async function applyUpdate() {
       const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper], { detached: true, stdio: 'ignore', windowsHide: true });
       child.unref();
       quitSoon();
-      return { ok: true, output: `Updating to ${release.tag_name} (${asset.name})… LarpBrowser will close and reopen.` };
+      return { ok: true, output: `Updating to ${releaseTag} (${asset.name})… LarpBrowser will close and reopen.` };
     }
     if (process.platform === 'linux' && process.env.APPIMAGE) {
       const helper = path.join(dir, 'apply-update.sh');
@@ -236,7 +288,7 @@ async function applyUpdate() {
       const child = spawn('bash', [helper], { detached: true, stdio: 'ignore' });
       child.unref();
       quitSoon();
-      return { ok: true, output: `Updating to ${release.tag_name}… LarpBrowser will close and reopen.` };
+      return { ok: true, output: `Updating to ${releaseTag}… LarpBrowser will close and reopen.` };
     }
     if (process.platform === 'linux') {
       const r = await runCommand('pkexec', ['apt-get', 'install', '-y', dest], 240000);
@@ -244,7 +296,7 @@ async function applyUpdate() {
       const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore' });
       child.unref();
       quitSoon();
-      return { ok: true, output: `Updated to ${release.tag_name}. Relaunching…` };
+      return { ok: true, output: `Updated to ${releaseTag}. Relaunching…` };
     }
     return { ok: false, output: 'Automatic updating is supported on Windows and Linux. Download the update from the Releases page.' };
   } catch (err) {
@@ -475,6 +527,7 @@ function registerIpc() {
   ipcMain.handle('tor-start', async () => torStart());
   ipcMain.handle('tor-stop', async () => torStop());
   ipcMain.handle('apply-update', async () => applyUpdate());
+  ipcMain.handle('get-latest-tag', async () => resolveLatestTag());
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();

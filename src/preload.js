@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.3.1';
+let version = '1.3.3';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('larp', {
   torStart: () => ipcRenderer.invoke('tor-start'),
   torStop: () => ipcRenderer.invoke('tor-stop'),
   applyUpdate: () => ipcRenderer.invoke('apply-update'),
+  getLatestTag: () => ipcRenderer.invoke('get-latest-tag'),
   onUpdateProgress: on('update-progress'),
   syncConfig: (cfg) => ipcRenderer.send('sync-config', cfg),
   clearData: () => ipcRenderer.invoke('clear-data'),

@@ -45,7 +45,7 @@ const el = {};
  'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output',
  'app-version-text','btn-check-updates','update-status',
  'tor-start-btn','load-error','load-error-text','load-error-retry','load-error-direct','load-error-dismiss',
- 'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh','wx-icon',
+ 'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh','wx-icon','wx-city','wx-city-form',
  'todo-form','todo-input','todo-list','nt-note','nt-quote','nt-quote-author',
  'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
  'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
@@ -739,6 +739,16 @@ function renderWgProfiles() {
 }
 function wgOutput(text) { el.wgOutput.textContent = text; }
 
+async function resolveLatestTagWithFallback() {
+  try { return await window.larp.getLatestTag(); } catch { /* quota-free route failed, try API */ }
+  const res = await fetch('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest', {
+    headers: { Accept: 'application/vnd.github+json' },
+  });
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} (rate limit — wait a bit and click the pill to retry)`);
+  const rel = await res.json();
+  return rel.tag_name || '';
+}
+
 // ---------- updates ----------
 let pendingUpdate = null; // { tag, url }
 let updateState = 'checking'; // checking | uptodate | available | failed | downloading
@@ -776,12 +786,7 @@ async function checkForUpdates(manual, isRetry) {
   if (updateState !== 'downloading') { updateState = 'checking'; setUpdatePill('Checking…', 'checking', 'Checking GitHub Releases for a newer LarpBrowser…'); }
   if (manual) { el.updateStatus.textContent = 'Checking GitHub Releases…'; }
   try {
-    const res = await fetch('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest', {
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
-    const rel = await res.json();
-    const tag = rel.tag_name || '';
+    const tag = await resolveLatestTagWithFallback();
     if (!tag || !isNewer(tag, window.larp.version)) {
       updateState = 'uptodate';
       pendingUpdate = null;
@@ -792,7 +797,7 @@ async function checkForUpdates(manual, isRetry) {
     }
     let dismissed = '';
     try { dismissed = localStorage.getItem('larp.updateDismissedVersion') || ''; } catch { /* ignore */ }
-    pendingUpdate = { tag, url: rel.html_url };
+    pendingUpdate = { tag, url: `https://github.com/renaldasscript/LarpBrowser/releases/tag/${tag}` };
     updateState = 'available';
     setUpdatePill('Old version — click to update', 'avail', `You are on an old version (LarpBrowser ${window.larp.version}). ${tag} is available — click to download, install and reopen updated.`);
     if (manual || dismissed !== tag) {
@@ -1136,8 +1141,19 @@ function weatherIconFor(desc) {
 }
 function renderWeather(w) {
   el.wxTemp.textContent = `${w.temp}°`;
-  el.wxDesc.textContent = `${w.desc}${w.area ? ` · ${w.area}` : ''}`;
+  el.wxDesc.textContent = w.desc || '—';
   if (el.wxIcon) el.wxIcon.textContent = w.icon || weatherIconFor(w.desc);
+}
+function loadWeatherCity() {
+  try { return (localStorage.getItem('larp.weatherCity') || '').trim(); } catch { return ''; }
+}
+async function geocodeCity(city) {
+  const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`);
+  if (!res.ok) throw new Error(`geocoding ${res.status}`);
+  const data = await res.json();
+  const hit = data.results && data.results[0];
+  if (!hit) throw new Error('city not found');
+  return { lat: hit.latitude, lon: hit.longitude };
 }
 const WMO_WEATHER = {
   0: ['Clear', '☀'], 1: ['Partly cloudy', '☁'], 2: ['Partly cloudy', '☁'], 3: ['Overcast', '☁'],
@@ -1151,56 +1167,36 @@ const WMO_WEATHER = {
   95: ['Thunderstorm', '⛈'], 96: ['Thunderstorm', '⛈'], 99: ['Thunderstorm', '⛈'],
 };
 async function loadWeather(force) {
+  const city = loadWeatherCity();
+  if (!city) { el.wxDesc.textContent = 'Set a city to see weather'; el.wxTemp.textContent = '—°'; return; }
   let cache = null;
   try { cache = JSON.parse(localStorage.getItem('larp.weatherCache') || 'null'); } catch { cache = null; }
-  if (!force && cache && cache.temp && Date.now() - cache.at < 30 * 60 * 1000) { renderWeather(cache); return; }
+  if (!force && cache && cache.city === city && cache.temp != null && Date.now() - cache.at < 30 * 60 * 1000) { renderWeather(cache); return; }
   let lastError = null;
-  // Primary: Open-Meteo (no key, CORS-friendly), location from geolocation or IP.
+  // Manual city only (Open-Meteo geocoding + forecast). No IP / geolocation lookup.
   try {
-    let lat = null; let lon = null; let area = '';
-    try {
-      const pos = await new Promise((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 4000 });
-      });
-      lat = pos.coords.latitude; lon = pos.coords.longitude;
-    } catch {
-      let ipData = null;
-      try {
-        const r1 = await fetch('https://ipwho.is/');
-        if (r1.ok) ipData = await r1.json();
-      } catch { /* try next */ }
-      if (!ipData || ipData.latitude == null) {
-        const r2 = await fetch('https://ipapi.co/json/');
-        if (!r2.ok) throw new Error(`location lookup ${r2.status}`);
-        ipData = await r2.json();
-      }
-      lat = ipData.latitude; lon = ipData.longitude; area = ipData.city || '';
-    }
-    if (lat == null || lon == null) throw new Error('no location');
+    const { lat, lon } = await geocodeCity(city);
     const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`);
     if (!res.ok) throw new Error(`open-meteo ${res.status}`);
     const data = await res.json();
-    const code = data.current.weather_code;
-    const [desc, icon] = WMO_WEATHER[code] || ['Unknown', '☾'];
-    const item = { temp: Math.round(data.current.temperature_2m), desc, area, icon, at: Date.now() };
+    const [desc, icon] = WMO_WEATHER[data.current.weather_code] || ['Unknown', '☾'];
+    const item = { city, temp: Math.round(data.current.temperature_2m), desc, icon, at: Date.now() };
     try { localStorage.setItem('larp.weatherCache', JSON.stringify(item)); } catch { /* ignore */ }
     renderWeather(item);
     return;
   } catch (err) { lastError = err; }
-  // Fallback: wttr.in by IP.
+  // Fallback: wttr.in for the same manually typed city.
   try {
-    const res = await fetch('https://wttr.in/?format=j3');
+    const res = await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j3`);
     if (!res.ok) throw new Error(`wttr.in ${res.status}`);
     const data = await res.json();
     const cur = data.current_condition[0];
-    const area = data.nearest_area && data.nearest_area[0] && data.nearest_area[0].areaName
-      ? data.nearest_area[0].areaName[0].value : '';
-    const item = { temp: cur.temp_C, desc: cur.weatherDesc[0].value, area, icon: weatherIconFor(cur.weatherDesc[0].value), at: Date.now() };
+    const item = { city, temp: cur.temp_C, desc: cur.weatherDesc[0].value, icon: weatherIconFor(cur.weatherDesc[0].value), at: Date.now() };
     try { localStorage.setItem('larp.weatherCache', JSON.stringify(item)); } catch { /* ignore */ }
     renderWeather(item);
     return;
   } catch (err) { lastError = err; }
-  if (cache && cache.temp) renderWeather(cache);
+  if (cache && cache.city === city && cache.temp != null) renderWeather(cache);
   else el.wxDesc.textContent = `Weather unavailable (${lastError && lastError.message ? lastError.message : 'network error'}) — press Refresh`;
 }
 function initDashboard() {
@@ -1229,7 +1225,20 @@ function initDashboard() {
   el.railTodo.addEventListener('click', () => el.todoInput.focus());
   el.railVpn.addEventListener('click', openVpn);
   el.railSettings.addEventListener('click', () => toggleSettings(true));
-  el.wxRefresh.addEventListener('click', () => { el.wxDesc.textContent = 'Loading local weather…'; void loadWeather(true); });
+  el.wxCity.value = loadWeatherCity();
+  el.wxCityForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const city = el.wxCity.value.trim();
+    try { localStorage.setItem('larp.weatherCity', city); } catch { /* ignore */ }
+    el.wxDesc.textContent = city ? 'Loading weather…' : 'Set a city to see weather';
+    void loadWeather(true);
+  });
+  el.wxRefresh.addEventListener('click', () => {
+    const city = el.wxCity.value.trim();
+    try { localStorage.setItem('larp.weatherCity', city); } catch { /* ignore */ }
+    el.wxDesc.textContent = city ? 'Loading weather…' : 'Set a city to see weather';
+    void loadWeather(true);
+  });
   void loadWeather(false);
   focusDisplay();
   el.focusToggle.addEventListener('click', () => {
@@ -1294,9 +1303,9 @@ createTab();
 renderWgProfiles();
 renderVpnProviders();
 checkForUpdates(false);
-setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 2 * 60 * 1000);
+setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 30 * 60 * 1000);
 window.addEventListener('focus', () => {
-  if (updateState !== 'downloading' && Date.now() - lastUpdateCheckAt > 2 * 60 * 1000) void checkForUpdates(false);
+  if (updateState !== 'downloading' && Date.now() - lastUpdateCheckAt > 30 * 60 * 1000) void checkForUpdates(false);
 });
 window.larp.setOpsec({
   opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,

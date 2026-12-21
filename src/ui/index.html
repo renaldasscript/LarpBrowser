@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: file:; font-src 'self' data:; script-src 'self'; connect-src 'self' https://api.github.com https://api.ipify.org https://wttr.in https://api.open-meteo.com https://ipapi.co https://ipwho.is"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: file:; font-src 'self' data:; script-src 'self'; connect-src 'self' https://api.github.com https://api.ipify.org https://wttr.in https://api.open-meteo.com https://geocoding-api.open-meteo.com"/>
   <title>LarpBrowser</title>
   <link rel="stylesheet" href="style.css"/>
 </head>
@@ -72,10 +72,11 @@
           <div class="nt-clock-row"><span id="nt-clock">--:--</span><span id="nt-ampm"></span></div>
           <div id="nt-date"></div>
         </div>
-        <div class="dash-card wx-card" title="Weather loads only when you press refresh">
+        <div class="dash-card wx-card" title="Manual city only — no IP or location lookup">
           <div class="wx-main"><span class="wx-icon" id="wx-icon">☾</span><span id="wx-temp">—°</span></div>
-          <div class="wx-desc" id="wx-desc">Loading local weather…</div>
-          <button id="wx-refresh" class="mini-btn" title="Load weather for your connection's location">↻ Refresh</button>
+          <div class="wx-desc" id="wx-desc">Set a city to see weather</div>
+          <form id="wx-city-form"><input id="wx-city" type="text" placeholder="City (e.g. London)" autocomplete="off"/></form>
+          <button id="wx-refresh" class="mini-btn" title="Refresh weather for the city above">↻ Refresh</button>
         </div>
       </div>
 
@@ -326,7 +327,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.3.1 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.3.3 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 
