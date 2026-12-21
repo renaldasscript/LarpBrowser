@@ -92,13 +92,15 @@ Settings (gear button, or `Ctrl+,`) — every change applies live and persists:
 
 Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
 
-- **Sign in to a VPN:** Mullvad, Proton VPN, NordVPN, Surfshark, ExpressVPN,
-  CyberGhost, PIA, Windscribe, IVPN or Tor Project — each button opens that
-  provider's own sign-in page in a tab. Your credentials never pass through
-  LarpBrowser. Download a **WireGuard config** from the provider (Mullvad,
-  Proton, IVPN and Windscribe offer them) and import it in the VPN Center
-  (name it, paste or pick the `.conf`, **Connect** — Windows shows a UAC
-  prompt for `wg /installtunnelservice`, Linux uses `pkexec wg-quick`).
+- **Create a VPN account from the browser:** pick a provider (Mullvad, Proton
+  VPN, NordVPN, Surfshark, ExpressVPN, CyberGhost, PIA, Windscribe, IVPN, Tor)
+  in the VPN Center, then **Create account** / **Sign in** opens that
+  provider's official page in a tab — your password is never entered into or
+  stored by LarpBrowser (an optional account email/number *label* can be saved
+  locally). Download a **WireGuard config** from the provider's account area
+  (**WireGuard config** button links straight there) and import it in the VPN
+  Center (name it, paste or pick the `.conf`, **Connect** — Windows shows a
+  UAC prompt for `wg /installtunnelservice`, Linux uses `pkexec wg-quick`).
   Requires WireGuard installed on the machine. Multiple profiles can be saved.
 - **Tor onion mode:** routes every tab through Tor (`socks5://127.0.0.1:9050`,
   3-relay onion routing). Websites and IP-logger links (e.g. Grabify) only see

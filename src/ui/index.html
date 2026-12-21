@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8"/>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: file:; font-src 'self' data:; script-src 'self'; connect-src 'self' https://api.github.com https://api.ipify.org https://wttr.in"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: file:; font-src 'self' data:; script-src 'self'; connect-src 'self' https://api.github.com https://api.ipify.org https://wttr.in https://api.open-meteo.com https://ipapi.co https://ipwho.is"/>
   <title>LarpBrowser</title>
   <link rel="stylesheet" href="style.css"/>
 </head>
@@ -117,10 +117,13 @@
           <textarea id="nt-note" placeholder="Write a note…"></textarea>
         </section>
 
-        <section class="dash-card span3 quote-card">
-          <div class="quote-mark">“</div>
-          <p id="nt-quote"></p>
-          <span id="nt-quote-author"></span>
+        <section class="dash-card span3">
+          <header><h4>Shortcuts</h4></header>
+          <div class="shortcut-row"><span>New tab</span><kbd>Ctrl+T</kbd></div>
+          <div class="shortcut-row"><span>Address bar</span><kbd>Ctrl+L</kbd></div>
+          <div class="shortcut-row"><span>Close tab</span><kbd>Ctrl+W</kbd></div>
+          <div class="shortcut-row"><span>Settings</span><kbd>Ctrl+,</kbd></div>
+          <div class="shortcut-row"><span>DevTools</span><kbd>F12</kbd></div>
         </section>
 
         <section class="dash-card span4">
@@ -138,7 +141,7 @@
         </section>
       </div>
 
-      <p class="nt-hint">Stay curious · keep learning — Ctrl+T new tab · Ctrl+L address bar · Ctrl+W close tab · Ctrl+, settings · F12 devtools</p>
+      <p class="nt-hint">Ctrl+T new tab · Ctrl+L address bar · Ctrl+W close tab · Ctrl+, settings · F12 devtools</p>
     </div>
   </section>
 </main>
@@ -200,20 +203,18 @@
     <label class="row"><span>Strip Referer &amp; forwarded-IP headers</span><input id="opsec-strip-referer" type="checkbox"/></label>
     <label class="row"><span>Clear all browsing data on quit</span><input id="opsec-clear-quit" type="checkbox"/></label>
 
-    <h3 class="modal-h">Sign in to a VPN provider</h3>
-    <p class="fineprint">Each VPN is its own account — sign in on the provider's own site, then download a WireGuard config there and import it below (Mullvad, Proton, IVPN and Windscribe all offer WireGuard configs). Opening a provider never sends your credentials through LarpBrowser.</p>
-    <div class="provider-grid">
-      <button class="btn vpn-provider" data-provider="Mullvad" data-url="https://mullvad.net/en/account/login">Mullvad</button>
-      <button class="btn vpn-provider" data-provider="Proton VPN" data-url="https://account.protonvpn.com/login">Proton VPN</button>
-      <button class="btn vpn-provider" data-provider="NordVPN" data-url="https://nordaccount.com/login/">NordVPN</button>
-      <button class="btn vpn-provider" data-provider="Surfshark" data-url="https://my.surfshark.com/">Surfshark</button>
-      <button class="btn vpn-provider" data-provider="ExpressVPN" data-url="https://www.expressvpn.com/sign-in">ExpressVPN</button>
-      <button class="btn vpn-provider" data-provider="CyberGhost" data-url="https://www.cyberghostvpn.com/my-account/">CyberGhost</button>
-      <button class="btn vpn-provider" data-provider="PIA" data-url="https://www.privateinternetaccess.com/account/">Private Internet Access</button>
-      <button class="btn vpn-provider" data-provider="Windscribe" data-url="https://windscribe.com/login">Windscribe</button>
-      <button class="btn vpn-provider" data-provider="IVPN" data-url="https://www.ivpn.net/account/">IVPN</button>
-      <button class="btn vpn-provider" data-provider="Tor Project" data-url="https://www.torproject.org/download/">Tor Project</button>
+    <h3 class="modal-h">VPN account</h3>
+    <p class="fineprint">1) Pick a provider. 2) Create the account / sign in — that opens in a tab on the provider's own site; your password is never typed into LarpBrowser. 3) Download a WireGuard config from their account area. 4) Paste/import it below and press Connect.</p>
+    <label class="lbl">Provider<select id="vpn-provider-select" class="field"></select></label>
+    <p class="fineprint" id="vpn-provider-note"></p>
+    <div class="btn-row">
+      <button id="vpn-create-account" class="btn primary">Create account</button>
+      <button id="vpn-signin-provider" class="btn">Sign in</button>
+      <button id="vpn-wg-help" class="btn">WireGuard config</button>
     </div>
+    <label class="lbl">Account email / number saved locally (optional — never a password)<input id="vpn-account-email" class="field" type="text" placeholder="you@example.com"/></label>
+    <button id="vpn-account-save" class="btn">Save account label</button>
+    <p class="fineprint" id="vpn-account-status">No VPN account label saved yet.</p>
 
     <h3 class="modal-h">WireGuard profiles (your configs, your machine)</h3>
     <label class="lbl">Profile name<input id="wg-name" class="field" type="text" placeholder="e.g. mullvad-uk"/></label>
@@ -325,7 +326,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.3.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.3.1 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

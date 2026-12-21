@@ -50,6 +50,7 @@ const el = {};
  'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
  'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
  'update-pill','update-pill-label',
+ 'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -810,6 +811,65 @@ async function checkForUpdates(manual, isRetry) {
 }
 
 // ---------- VPN / OPSEC / updates events ----------
+const VPN_PROVIDERS = [
+  { name: 'Mullvad', signup: 'https://mullvad.net/en/account/create', login: 'https://mullvad.net/en/account/login', wg: 'https://mullvad.net/en/download/wireguard-config', note: 'Mullvad uses an account number instead of an email. After login you can generate a WireGuard config per server/country.' },
+  { name: 'Proton VPN', signup: 'https://account.protonvpn.com/signup', login: 'https://account.protonvpn.com/login', wg: 'https://account.protonvpn.com/downloads', note: 'In the Proton dashboard open Downloads and generate WireGuard configuration files.' },
+  { name: 'NordVPN', signup: 'https://nordaccount.com/signup/', login: 'https://nordaccount.com/login/', wg: 'https://nordvpn.com/features/manual-configuration/', note: 'Nord uses manual WireGuard keys (manual setup) rather than a downloadable .conf per server.' },
+  { name: 'Surfshark', signup: 'https://my.surfshark.com/signup', login: 'https://my.surfshark.com/', wg: 'https://my.surfshark.com/vpn/manual-setup/', note: 'Use the manual WireGuard setup in your Surfshark account area.' },
+  { name: 'ExpressVPN', signup: 'https://www.expressvpn.com/vpn-download', login: 'https://www.expressvpn.com/sign-in', wg: 'https://www.expressvpn.com', note: 'ExpressVPN mainly uses its own app; manual configuration options are limited.' },
+  { name: 'CyberGhost', signup: 'https://www.cyberghostvpn.com/buy', login: 'https://www.cyberghostvpn.com/my-account/', wg: 'https://www.cyberghostvpn.com/my-account/', note: 'Install the CyberGhost app, or check manual setup inside your account.' },
+  { name: 'Private Internet Access', signup: 'https://www.privateinternetaccess.com/buy', login: 'https://www.privateinternetaccess.com/account/', wg: 'https://www.privateinternetaccess.com/account/', note: 'Generate WireGuard configs in the PIA app/account after login.' },
+  { name: 'Windscribe', signup: 'https://windscribe.com/signup', login: 'https://windscribe.com/login', wg: 'https://windscribe.com/login', note: 'After login, generate a WireGuard config from your Windscribe account pages.' },
+  { name: 'IVPN', signup: 'https://www.ivpn.net/pricing/', login: 'https://www.ivpn.net/account/', wg: 'https://www.ivpn.net/account/', note: 'IVPN provides WireGuard configs per server/city in your account.' },
+  { name: 'Tor Project', signup: 'https://www.torproject.org/download/', login: 'https://www.torproject.org/download/', wg: 'https://www.torproject.org/download/', note: 'No account needed — use Tor mode at the top of this panel (Start Tor automatically).' },
+];
+function loadVpnAccounts() { return loadJSON('larp.vpnAccounts', {}); }
+function currentVpnProvider() {
+  return VPN_PROVIDERS.find((p) => p.name === el.vpnProviderSelect.value) || VPN_PROVIDERS[0];
+}
+function renderVpnAccountStatus() {
+  const provider = currentVpnProvider();
+  const saved = loadVpnAccounts()[provider.name] || '';
+  el.vpnAccountEmail.value = saved;
+  el.vpnAccountStatus.textContent = saved
+    ? `Saved locally for ${provider.name}: ${saved} (label only — your password is never stored here; always sign in on ${provider.name}'s own site).`
+    : `No account label saved for ${provider.name} yet.`;
+  el.vpnProviderNote.textContent = provider.note;
+}
+function renderVpnProviders() {
+  el.vpnProviderSelect.replaceChildren(...VPN_PROVIDERS.map((p) => {
+    const opt = document.createElement('option');
+    opt.value = p.name; opt.textContent = p.name;
+    return opt;
+  }));
+  renderVpnAccountStatus();
+}
+el.vpnProviderSelect.addEventListener('change', renderVpnAccountStatus);
+el.vpnCreateAccount.addEventListener('click', () => {
+  const p = currentVpnProvider();
+  createTab(p.signup); closeVpn();
+  showToast(`Creating a ${p.name} account — finish signup on their site, then import your WireGuard config here`);
+});
+el.vpnSigninProvider.addEventListener('click', () => {
+  const p = currentVpnProvider();
+  createTab(p.login); closeVpn();
+  showToast(`Signing in to ${p.name} on their official site`);
+});
+el.vpnWgHelp.addEventListener('click', () => {
+  const p = currentVpnProvider();
+  createTab(p.wg); closeVpn();
+  showToast(`${p.name}: download/generate your WireGuard config there, then paste it below`);
+});
+el.vpnAccountSave.addEventListener('click', () => {
+  const p = currentVpnProvider();
+  const value = el.vpnAccountEmail.value.trim();
+  if (!value) { showToast('Enter your account email/number first', true); return; }
+  const accounts = loadVpnAccounts();
+  accounts[p.name] = value;
+  localStorage.setItem('larp.vpnAccounts', JSON.stringify(accounts));
+  renderVpnAccountStatus();
+  showToast(`${p.name} account label saved locally`);
+});
 el.vpnBtn.addEventListener('click', openVpn);
 el.vpnClose.addEventListener('click', closeVpn);
 el.vpnModal.addEventListener('click', (e) => { if (e.target === el.vpnModal) closeVpn(); });
@@ -1055,7 +1115,7 @@ function tickClock() {
   el.ntAmpm.textContent = h >= 12 ? 'PM' : 'AM';
   el.ntDate.textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   const first = state.profile && state.profile.name ? state.profile.name.trim().split(/\s+/)[0] : '';
-  const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const greet = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   el.ntGreeting.textContent = first ? `${greet}, ${first}` : greet;
 }
 let focusRemaining = 1500;
@@ -1079,10 +1139,55 @@ function renderWeather(w) {
   el.wxDesc.textContent = `${w.desc}${w.area ? ` · ${w.area}` : ''}`;
   if (el.wxIcon) el.wxIcon.textContent = w.icon || weatherIconFor(w.desc);
 }
+const WMO_WEATHER = {
+  0: ['Clear', '☀'], 1: ['Partly cloudy', '☁'], 2: ['Partly cloudy', '☁'], 3: ['Overcast', '☁'],
+  45: ['Fog', '≋'], 48: ['Fog', '≋'],
+  51: ['Drizzle', '☂'], 53: ['Drizzle', '☂'], 55: ['Drizzle', '☂'],
+  56: ['Freezing drizzle', '☂'], 57: ['Freezing drizzle', '☂'],
+  61: ['Rain', '☂'], 63: ['Rain', '☂'], 65: ['Rain', '☂'], 66: ['Freezing rain', '☂'], 67: ['Freezing rain', '☂'],
+  71: ['Snow', '❄'], 73: ['Snow', '❄'], 75: ['Snow', '❄'], 77: ['Snow grains', '❄'],
+  80: ['Rain showers', '☂'], 81: ['Rain showers', '☂'], 82: ['Rain showers', '☂'],
+  85: ['Snow showers', '❄'], 86: ['Snow showers', '❄'],
+  95: ['Thunderstorm', '⛈'], 96: ['Thunderstorm', '⛈'], 99: ['Thunderstorm', '⛈'],
+};
 async function loadWeather(force) {
   let cache = null;
   try { cache = JSON.parse(localStorage.getItem('larp.weatherCache') || 'null'); } catch { cache = null; }
   if (!force && cache && cache.temp && Date.now() - cache.at < 30 * 60 * 1000) { renderWeather(cache); return; }
+  let lastError = null;
+  // Primary: Open-Meteo (no key, CORS-friendly), location from geolocation or IP.
+  try {
+    let lat = null; let lon = null; let area = '';
+    try {
+      const pos = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 4000 });
+      });
+      lat = pos.coords.latitude; lon = pos.coords.longitude;
+    } catch {
+      let ipData = null;
+      try {
+        const r1 = await fetch('https://ipwho.is/');
+        if (r1.ok) ipData = await r1.json();
+      } catch { /* try next */ }
+      if (!ipData || ipData.latitude == null) {
+        const r2 = await fetch('https://ipapi.co/json/');
+        if (!r2.ok) throw new Error(`location lookup ${r2.status}`);
+        ipData = await r2.json();
+      }
+      lat = ipData.latitude; lon = ipData.longitude; area = ipData.city || '';
+    }
+    if (lat == null || lon == null) throw new Error('no location');
+    const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`);
+    if (!res.ok) throw new Error(`open-meteo ${res.status}`);
+    const data = await res.json();
+    const code = data.current.weather_code;
+    const [desc, icon] = WMO_WEATHER[code] || ['Unknown', '☾'];
+    const item = { temp: Math.round(data.current.temperature_2m), desc, area, icon, at: Date.now() };
+    try { localStorage.setItem('larp.weatherCache', JSON.stringify(item)); } catch { /* ignore */ }
+    renderWeather(item);
+    return;
+  } catch (err) { lastError = err; }
+  // Fallback: wttr.in by IP.
   try {
     const res = await fetch('https://wttr.in/?format=j3');
     if (!res.ok) throw new Error(`wttr.in ${res.status}`);
@@ -1093,10 +1198,10 @@ async function loadWeather(force) {
     const item = { temp: cur.temp_C, desc: cur.weatherDesc[0].value, area, icon: weatherIconFor(cur.weatherDesc[0].value), at: Date.now() };
     try { localStorage.setItem('larp.weatherCache', JSON.stringify(item)); } catch { /* ignore */ }
     renderWeather(item);
-  } catch {
-    if (cache && cache.temp) renderWeather(cache);
-    else el.wxDesc.textContent = 'Weather unavailable — press Refresh';
-  }
+    return;
+  } catch (err) { lastError = err; }
+  if (cache && cache.temp) renderWeather(cache);
+  else el.wxDesc.textContent = `Weather unavailable (${lastError && lastError.message ? lastError.message : 'network error'}) — press Refresh`;
 }
 function initDashboard() {
   tickClock();
@@ -1104,8 +1209,8 @@ function initDashboard() {
   const startOfYear = new Date(new Date().getFullYear(), 0, 0);
   const dayOfYear = Math.floor((Date.now() - startOfYear.getTime()) / 86400000);
   const quote = QUOTES[dayOfYear % QUOTES.length];
-  el.ntQuote.textContent = quote.t;
-  el.ntQuoteAuthor.textContent = `— ${quote.a}`;
+  if (el.ntQuote) el.ntQuote.textContent = quote.t;
+  if (el.ntQuoteAuthor) el.ntQuoteAuthor.textContent = `— ${quote.a}`;
   try { el.ntNote.value = localStorage.getItem('larp.note') || ''; } catch { /* ignore */ }
   el.ntNote.addEventListener('input', () => { try { localStorage.setItem('larp.note', el.ntNote.value); } catch { /* ignore */ } });
   renderTodos();
@@ -1187,6 +1292,7 @@ renderNewTabBookmarks();
 renderVaultUi();
 createTab();
 renderWgProfiles();
+renderVpnProviders();
 checkForUpdates(false);
 setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 2 * 60 * 1000);
 window.addEventListener('focus', () => {
