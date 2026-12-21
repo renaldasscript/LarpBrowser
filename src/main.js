@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, session, webContents } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, webContents, protocol } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -9,8 +9,17 @@ const net = require('node:net');
 const https = require('node:https');
 const { execFile } = require('node:child_process');
 const zlib = require('node:zlib');
+const { urlMatchesPattern } = require('./matchpat');
+
+// chrome-extension:// URLs are rewritten to larp-ext:// so extension resources
+// (getURL, web_accessible_resources, importScripts) actually resolve to files.
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'larp-ext', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 
 app.setName('LarpBrowser');
+
+const EXT_PRELOAD = path.join(__dirname, 'extpreload.js');
 
 // Small built-in tracker list. Extend freely; this is not a full ad blocker.
 const BLOCKLIST = new Set([
@@ -364,59 +373,486 @@ function storeExtensionManifest(dir) {
   return manifest;
 }
 function extRuntimeShim(extId) {
-  return `(function(){try{
-  var ID=${JSON.stringify(extId)};
-  window.chrome=window.chrome||{}; window.browser=window.browser||window.chrome;
-  chrome.runtime=chrome.runtime||{};
-  chrome.runtime.id=ID;
-  chrome.runtime.getURL=function(p){return 'chrome-extension://'+ID+'/'+String(p||'').replace(/^\\//,'');};
-  chrome.runtime.getManifest=function(){return window.__larpManifest||{};};
-  chrome.runtime.onMessage=chrome.runtime.onMessage||{addListener:function(){},removeListener:function(){}};
-  chrome.runtime.sendMessage=function(){};
-  chrome.storage=chrome.storage||{};
-  ['local','sync','session'].forEach(function(area){
-    chrome.storage[area]=chrome.storage[area]||{
-      get:function(k,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');var out={};if(k==null)out=all;else if(Array.isArray(k))k.forEach(function(x){if(x in all)out[x]=all[x];});else if(typeof k==='string'){if(k in all)out[k]=all[k];}else if(typeof k==='object'){Object.keys(k).forEach(function(x){out[x]=x in all?all[x]:k[x];});}if(typeof cb==='function')cb(out);return Promise.resolve(out);}catch(e){if(typeof cb==='function')cb({});return Promise.resolve({});}},
-      set:function(obj,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');Object.assign(all,obj||{});localStorage.setItem('larp.ext.'+ID+'.'+area,JSON.stringify(all));}catch(e){}if(typeof cb==='function')cb();},
-      remove:function(k,cb){try{var all=JSON.parse(localStorage.getItem('larp.ext.'+ID+'.'+area)||'{}');(Array.isArray(k)?k:[k]).forEach(function(x){delete all[x];});localStorage.setItem('larp.ext.'+ID+'.'+area,JSON.stringify(all));}catch(e){}if(typeof cb==='function')cb();},
-      clear:function(cb){try{localStorage.removeItem('larp.ext.'+ID+'.'+area);}catch(e){}if(typeof cb==='function')cb();}
+  return `(function () {
+  try {
+  var ID = ${JSON.stringify(extId)};
+  var B = window.__larpExt || null;
+  window.chrome = window.chrome || {};
+  window.browser = window.browser || window.chrome;
+  var C = window.chrome;
+  function resolve(cb, pr) {
+    if (typeof cb === 'function') pr.then(function (v) { try { cb(v); } catch (e) {} }, function (e) { try { C.runtime.lastError = { message: String((e && e.message) || e) }; cb(undefined); C.runtime.lastError = null; } catch (x) {} });
+    return pr;
+  }
+  // ---- chrome.runtime ----
+  C.runtime = C.runtime || {};
+  C.runtime.id = ID;
+  C.runtime.lastError = null;
+  C.runtime.getURL = function (p) { return 'larp-ext://' + ID + '/' + String(p || '').replace(/^\\//, ''); };
+  C.runtime.getManifest = function () { return window.__larpManifest || {}; };
+  C.runtime.getPlatformInfo = function (cb) {
+    var r = { os: /win/i.test(navigator.platform) ? 'win' : /mac/i.test(navigator.platform) ? 'mac' : 'linux', arch: /64|wow/i.test(navigator.userAgent) ? 'x64' : 'x86' };
+    if (typeof cb === 'function') cb(r);
+    return Promise.resolve(r);
+  };
+  C.runtime.reload = function () {};
+  var msgL = [], instL = [], connL = [], clickL = [], updL = [], rmL = [], actL = [];
+  C.runtime.onMessage = { addListener: function (f) { if (typeof f === 'function') msgL.push(f); }, removeListener: function (f) { var i = msgL.indexOf(f); if (i >= 0) msgL.splice(i, 1); } };
+  C.runtime.onInstalled = { addListener: function (f) { if (typeof f === 'function') instL.push(f); }, removeListener: function () {} };
+  C.runtime.onConnect = { addListener: function (f) { if (typeof f === 'function') connL.push(f); }, removeListener: function () {} };
+  window.__larpExtOnInstalled = function (d) { instL.slice().forEach(function (f) { try { f(d); } catch (e) {} }); };
+  window.__larpExtDispatch = function (extId, msg, sender) {
+    sender = sender || {};
+    var out;
+    var waits = msgL.map(function (f) {
+      return new Promise(function (res) {
+        var settled = false;
+        var finish = function (v) { if (!settled) { settled = true; out = v; res(); } };
+        try {
+          var ret = f(msg, sender, function (r) { finish(r); });
+          if (ret && typeof ret.then === 'function') { ret.then(function (v) { finish(v); }, function () { finish(undefined); }); }
+          else if (f.length < 3) finish(ret);
+          else setTimeout(function () { finish(undefined); }, 5000);
+        } catch (e) { res(); }
+      });
+    });
+    return Promise.all(waits).then(function () { return out; });
+  };
+  C.runtime.sendMessage = function (msg, cb) {
+    if (!B) { var er = Promise.reject(new Error('Could not establish connection: extension bridge missing.')); if (typeof cb === 'function') { er.catch(function () {}); cb(undefined); } return er; }
+    return resolve(cb, B.sendMessage(ID, msg));
+  };
+  // ---- runtime ports ----
+  var portMap = {};
+  function makePort(pid, name) {
+    var rec = portMap[pid] || (portMap[pid] = { name: name || '', msgs: [], disc: [] });
+    return {
+      name: rec.name,
+      onMessage: { addListener: function (f) { if (typeof f === 'function') rec.msgs.push(f); }, removeListener: function () {} },
+      onDisconnect: { addListener: function (f) { if (typeof f === 'function') rec.disc.push(f); }, removeListener: function () {} },
+      postMessage: function (m) { if (B) B.portPost(pid, m).catch(function () {}); },
+      disconnect: function () { if (B) B.portClose(pid).catch(function () {}); delete portMap[pid]; }
+    };
+  }
+  window.__larpPortMsg = function (pid, msg) { var r = portMap[pid]; if (r) r.msgs.slice().forEach(function (f) { try { f(msg); } catch (e) {} }); };
+  window.__larpPortClose = function (pid) { var r = portMap[pid]; if (r) { r.disc.slice().forEach(function (f) { try { f(); } catch (e) {} }); delete portMap[pid]; } };
+  window.__larpExtOnConnect = function (extId, pid, name) {
+    var port = makePort(pid, name);
+    connL.slice().forEach(function (f) { try { f(port); } catch (e) {} });
+    return true;
+  };
+  C.runtime.connect = function (opts) {
+    opts = opts || {};
+    var pid = ID + '-p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+    var port = makePort(pid, opts.name || '');
+    if (B) B.portOpen(ID, pid, port.name).catch(function () {});
+    return port;
+  };
+  // ---- chrome.storage (shared, on disk) ----
+  C.storage = C.storage || {};
+  ['local', 'sync', 'session'].forEach(function (area) {
+    C.storage[area] = {
+      get: function (k, cb) {
+        var pr = (B ? B.storageGet(ID, area) : Promise.resolve({})).then(function (all) {
+          all = all || {};
+          if (k == null) return all;
+          var out = {};
+          if (Array.isArray(k)) k.forEach(function (x) { if (x in all) out[x] = all[x]; });
+          else if (typeof k === 'string') { if (k in all) out[k] = all[k]; }
+          else if (typeof k === 'object') Object.keys(k).forEach(function (x) { out[x] = x in all ? all[x] : k[x]; });
+          return out;
+        }).catch(function () { return {}; });
+        return resolve(cb, pr);
+      },
+      set: function (obj, cb) { return resolve(cb, B ? B.storageSet(ID, area, obj || {}) : Promise.resolve()); },
+      remove: function (k, cb) { return resolve(cb, B ? B.storageRemove(ID, area, k) : Promise.resolve()); },
+      clear: function (cb) { return resolve(cb, B ? B.storageClear(ID, area) : Promise.resolve()); },
+      getBytesInUse: function (k, cb) { return resolve(cb, Promise.resolve(0)); }
     };
   });
-  chrome.tabs=chrome.tabs||{query:function(q,cb){if(typeof cb==='function')cb([]);return Promise.resolve([]);},create:function(){},sendMessage:function(){}};
-  window.__larpManifest=window.__larpManifest||{};
-}catch(e){}})();`;
+  C.storage.onChanged = { addListener: function () {}, removeListener: function () {} };
+  // ---- chrome.tabs (real tabs) ----
+  C.tabs = {
+    query: function (q, cb) {
+      var pr = (B ? B.tabsQuery() : Promise.resolve([])).then(function (list) {
+        list = list || [];
+        if (!q) return list;
+        return list.filter(function (t) {
+          if (q.active === true && !t.active) return false;
+          if (q.active === false && t.active) return false;
+          if (q.currentWindow === true && t.windowId !== 1) return false;
+          if (q.url != null && B) {
+            var pats = Array.isArray(q.url) ? q.url : [q.url];
+            if (!pats.some(function (p) { return B.matchUrl(p, t.url || ''); })) return false;
+          }
+          return true;
+        });
+      }).catch(function () { return []; });
+      return resolve(cb, pr);
+    },
+    create: function (opts, cb) { return resolve(cb, B ? B.tabsCreate((opts && opts.url) || '') : Promise.resolve({})); },
+    get: function (tabId, cb) {
+      var pr = (B ? B.tabsQuery() : Promise.resolve([])).then(function (l) { return (l || []).filter(function (t) { return t.id === tabId; })[0]; }).catch(function () {});
+      return resolve(cb, pr);
+    },
+    sendMessage: function (tabId, msg, cb) { return resolve(cb, B ? B.tabsSend(tabId, ID, msg) : Promise.resolve()); },
+    remove: function (tabId, cb) { return resolve(cb, B ? B.tabsRemove(tabId) : Promise.resolve()); },
+    update: function (tabId, props, cb) { return resolve(cb, B ? B.tabsUpdate(tabId, (props && props.url) || '') : Promise.resolve()); },
+    onUpdated: { addListener: function (f) { if (typeof f === 'function') updL.push(f); }, removeListener: function () {} },
+    onRemoved: { addListener: function (f) { if (typeof f === 'function') rmL.push(f); }, removeListener: function () {} },
+    onActivated: { addListener: function (f) { if (typeof f === 'function') actL.push(f); }, removeListener: function () {} }
+  };
+  if (B && B.onTabsEvent) {
+    B.onTabsEvent(function (p) {
+      if (!p) return;
+      try {
+        if (p.type === 'updated') updL.slice().forEach(function (f) { f(p.tabId, p.changeInfo || {}, p.tab || {}); });
+        else if (p.type === 'removed') rmL.slice().forEach(function (f) { f(p.tabId, p.removeInfo || {}); });
+        else if (p.type === 'activated') actL.slice().forEach(function (f) { f(p.activeInfo || {}); });
+      } catch (e) {}
+    });
+  }
+  // ---- chrome.action / browserAction ----
+  var act = {
+    setBadgeText: function (o, cb) { return resolve(cb, B ? B.badgeSet(ID, String((o && o.text) || '')) : Promise.resolve()); },
+    getBadgeText: function (o, cb) { return resolve(cb, B ? B.badgeGet(ID) : Promise.resolve('')); },
+    setTitle: function (o, cb) { return resolve(cb, B ? B.badgeSetTitle(ID, String((o && o.title) || '')) : Promise.resolve()); },
+    getTitle: function (o, cb) { return resolve(cb, B ? B.badgeGetTitle(ID) : Promise.resolve('')); },
+    setIcon: function (o, cb) { return resolve(cb, Promise.resolve()); },
+    setPopup: function (o, cb) { return resolve(cb, Promise.resolve()); },
+    getPopup: function (o, cb) {
+      var m = window.__larpManifest || {};
+      var pop = (m.action && m.action.default_popup) || (m.browser_action && m.browser_action.popup) || '';
+      return resolve(cb, Promise.resolve(pop));
+    },
+    openPopup: function (cb) { if (B) B.openPopup(ID).catch(function () {}); if (typeof cb === 'function') cb(); return Promise.resolve(); },
+    onClicked: { addListener: function (f) { if (typeof f === 'function') clickL.push(f); }, removeListener: function () {} }
+  };
+  C.action = act; C.browserAction = act; C.pageAction = act;
+  window.__larpActionClicked = function (tab) { clickL.slice().forEach(function (f) { try { f(tab || {}); } catch (e) {} }); };
+  // ---- chrome.notifications (shows as a LarpBrowser toast) ----
+  C.notifications = {
+    create: function (nid, opts, cb) {
+      opts = opts || {};
+      var pr = B ? B.notify(ID, { id: String(nid || ''), title: String(opts.title || ''), message: String(opts.message || opts.contextMessage || '') }) : Promise.resolve();
+      if (typeof cb === 'function') pr.then(function () { cb(String(nid || '')); }, function () { cb(String(nid || '')); });
+      return pr;
+    },
+    clear: function (nid, cb) { return resolve(cb, Promise.resolve(true)); },
+    onClicked: { addListener: function () {}, removeListener: function () {} }
+  };
+  // ---- chrome.i18n ----
+  C.i18n = {
+    getMessage: function (key, subs) {
+      try {
+        var pack = (window.__larpI18n || {})[ID] || {};
+        var entry = pack[key];
+        if (!entry) return '';
+        var m = String(entry.message || '');
+        var arr = Array.isArray(subs) ? subs : (subs === undefined || subs === null ? [] : [subs]);
+        m = m.replace(/\\$\\d/g, function (all) { var n = parseInt(all.slice(1), 10); return arr[n - 1] !== undefined ? String(arr[n - 1]) : all; });
+        return m;
+      } catch (e) { return ''; }
+    },
+    getUILanguage: function () { return (navigator.language || 'en').toLowerCase(); },
+    getAcceptLanguages: function (cb) { var l = [navigator.language || 'en']; if (typeof cb === 'function') cb(l); return Promise.resolve(l); }
+  };
+  C.extension = { getURL: C.runtime.getURL, inIncognitoContext: false, getBackgroundPage: function (cb) { if (typeof cb === 'function') cb(null); } };
+  window.__larpManifest = window.__larpManifest || {};
+  } catch (e) { try { console.error('larp ext shim', ID, e); } catch (x) {} }
+})();`;
 }
+
+// ---------- extension bridge: storage, badges, backgrounds, ports, tabs ----------
+const EXT_MIME = {
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.eot': 'application/vnd.ms-fontobject', '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8', '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.webm': 'video/webm',
+};
+const extContexts = new Map(); // extId -> { contents, win, status } (background)
+const extPages = new Map();    // extId -> [{ contents, win, kind }] (popup/options)
+const extTabs = new Map();     // webContents.id -> webContents (page tabs)
+const extPorts = new Map();    // pid -> { extId, contentWc, bgWc, name }
+const tabCreateResolvers = new Map();
+let activeExtTab = 0;
+let tabCreateSeq = 0;
+
+function extFile(dir, rel) {
+  const abs = path.resolve(dir, String(rel || ''));
+  if (abs !== dir && !abs.startsWith(dir + path.sep)) return null;
+  return abs;
+}
+function extDirById(extId) {
+  const cfg = readConfig();
+  const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  const hit = list.find((x) => x && (x.id === extId || path.basename(x.dir || '') === extId));
+  return hit && hit.dir && fs.existsSync(hit.dir) ? hit.dir : null;
+}
+function extJsonPath(kind, extId) {
+  const dir = path.join(app.getPath('userData'), kind);
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${sanitizeExtName(extId)}.json`);
+}
+function readJson(p, fallback) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; }
+}
+function writeJson(p, data) {
+  try { fs.writeFileSync(p, JSON.stringify(data)); return true; } catch { return false; }
+}
+function readExtStorage(extId) {
+  return readJson(extJsonPath('ext-storage', extId), { local: {}, sync: {}, session: {} });
+}
+function writeExtStorage(extId, data) { return writeJson(extJsonPath('ext-storage', extId), data); }
+function readExtMeta(extId) { return readJson(extJsonPath('ext-meta', extId), {}); }
+function writeExtMeta(extId, patch) { return writeJson(extJsonPath('ext-meta', extId), Object.assign(readExtMeta(extId), patch || {})); }
+
+function registerExtProtocol() {
+  protocol.handle('larp-ext', (request) => {
+    try {
+      const u = new URL(request.url);
+      const extId = decodeURIComponent(u.hostname || '');
+      const dir = extDirById(extId);
+      if (!dir) return new Response('Extension not found', { status: 404 });
+      const rel = decodeURIComponent(u.pathname || '/').replace(/^\/+/, '');
+      const abs = extFile(dir, rel);
+      if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return new Response('Not found', { status: 404 });
+      const body = fs.readFileSync(abs);
+      return new Response(body, {
+        headers: {
+          'content-type': EXT_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+          'cache-control': 'no-cache',
+        },
+      });
+    } catch (e) {
+      return new Response('Error', { status: 500 });
+    }
+  });
+}
+function senderFrom(wc, extId) {
+  let url = '';
+  let title = '';
+  try { url = wc.getURL(); } catch { /* destroyed */ }
+  try { title = wc.getTitle(); } catch { /* destroyed */ }
+  return { id: extId || '', url, title, tab: { id: wc.id, url, title } };
+}
+async function dispatchToContext(contents, extId, msg, sender) {
+  if (!contents || contents.isDestroyed()) throw new Error('Could not establish connection. Receiving end does not exist.');
+  const code = `window.__larpExtDispatch && window.__larpExtDispatch(${JSON.stringify(extId)}, ${JSON.stringify(msg)}, ${JSON.stringify(sender || {})})`;
+  return await contents.executeJavaScript(code, true);
+}
+function activeTabInfo() {
+  const wc = extTabs.get(activeExtTab);
+  if (!wc || wc.isDestroyed()) return { id: 0, url: '', title: '', windowId: 1 };
+  let url = '';
+  let title = '';
+  try { url = wc.getURL(); } catch { /* destroyed */ }
+  try { title = wc.getTitle(); } catch { /* destroyed */ }
+  return { id: wc.id, url, title, windowId: 1 };
+}
+function broadcastTabEvent(payload) {
+  for (const ctx of extContexts.values()) {
+    try {
+      if (ctx.contents && !ctx.contents.isDestroyed()) ctx.contents.send('ext-tabs-event', payload);
+    } catch { /* context gone */ }
+  }
+}
+function loadExtMessages(dir, manifest) {
+  try {
+    const loc = manifest.default_locale;
+    if (!loc) return {};
+    const p = path.join(dir, '_locales', String(loc), 'messages.json');
+    if (!fs.existsSync(p)) return {};
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch { return {}; }
+}
+function extContextHead(ext, manifest) {
+  const i18n = loadExtMessages(ext.dir, manifest);
+  return `window.__larpManifest=${JSON.stringify(manifest)};window.__larpI18n=window.__larpI18n||{};window.__larpI18n[${JSON.stringify(ext.id)}]=${JSON.stringify(i18n)};window.__larpExtCtx="background";` + extRuntimeShim(ext.id);
+}
+function backgroundSpec(manifest) {
+  const bg = manifest.background || {};
+  if (bg.page) return { kind: 'page', file: bg.page };
+  if (Array.isArray(bg.scripts) && bg.scripts.length) return { kind: 'scripts', files: bg.scripts };
+  const sw = manifest.service_worker || bg.service_worker;
+  if (sw) return { kind: 'scripts', files: [sw] };
+  return null;
+}
+function maybeFireInstalled(ext, contents) {
+  try {
+    const cfg = readConfig();
+    const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+    const entry = list.find((x) => x && x.id === ext.id);
+    if (!entry) return;
+    let reason = null;
+    if (!entry.installedSeen) reason = 'install';
+    else if ((entry.version || '') !== (ext.version || '')) reason = 'update';
+    if (!reason) return;
+    writeConfig({
+      extensions: list.map((x) => (x && x.id === ext.id ? { ...x, installedSeen: true, version: ext.version || x.version || '' } : x)),
+    });
+    const code = `window.__larpExtOnInstalled && window.__larpExtOnInstalled(${JSON.stringify({ reason, previousVersion: null })});`;
+    contents.executeJavaScript(code, true).catch(() => {});
+  } catch { /* never block startup */ }
+}
+async function startBackground(ext) {
+  let manifest;
+  try { manifest = storeExtensionManifest(ext.dir); } catch { return; }
+  const spec = backgroundSpec(manifest);
+  if (!spec) return;
+  if (extContexts.has(ext.id)) return;
+  const w = new BrowserWindow({
+    show: false,
+    width: 4,
+    height: 4,
+    webPreferences: { preload: EXT_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false },
+  });
+  const ctx = { contents: w.webContents, win: w, status: 'starting' };
+  extContexts.set(ext.id, ctx);
+  w.on('closed', () => { if (extContexts.get(ext.id) === ctx) extContexts.delete(ext.id); });
+  const head = extContextHead(ext, manifest);
+  try {
+    if (spec.kind === 'page') {
+      const pagePath = extFile(ext.dir, spec.file);
+      if (!pagePath || !fs.existsSync(pagePath)) throw new Error(`background page not found: ${spec.file}`);
+      w.webContents.on('did-finish-load', () => {
+        w.webContents.executeJavaScript(head, true)
+          .then(() => maybeFireInstalled(ext, w.webContents))
+          .catch(() => {});
+      });
+      await w.loadFile(pagePath);
+    } else {
+      await w.loadURL('about:blank');
+      const first = String(spec.files[0] || '').replace(/\\/g, '/');
+      const baseDir = first.includes('/') ? first.replace(/\/[^/]*$/, '') : '';
+      const poly = `(function(){var base=${JSON.stringify(`larp-ext://${ext.id}/${baseDir ? `${baseDir}/` : ''}`)};self.__larpBase=base;if(typeof self.importScripts!=='function'){self.importScripts=function(){for(var i=0;i<arguments.length;i++){var u=new URL(arguments[i],base).href;var x=new XMLHttpRequest();x.open('GET',u,false);x.send();if(x.status>=400)throw new Error('importScripts failed: '+u);(0,eval)(x.responseText);}};}self.clients=self.clients||{claim:function(){return Promise.resolve();},matchAll:function(){return Promise.resolve([]);},get:function(){return Promise.resolve(null);},openWindow:function(){return Promise.resolve(null);}};self.registration=self.registration||{scope:base,active:null,showNotification:function(){return Promise.resolve();},update:function(){return Promise.resolve();}};})();`;
+      let code = head + poly;
+      for (const f of spec.files) {
+        const p = extFile(ext.dir, f);
+        if (p && fs.existsSync(p)) code += `\n;\n${fs.readFileSync(p, 'utf8')}`;
+      }
+      await w.webContents.executeJavaScript(code, true);
+      maybeFireInstalled(ext, w.webContents);
+    }
+    ctx.status = 'running';
+  } catch (e) {
+    ctx.status = `error: ${(e && e.message) || e}`;
+  }
+}
+function stopBackground(extId) {
+  const ctx = extContexts.get(extId);
+  if (!ctx) return;
+  extContexts.delete(extId);
+  try { if (ctx.win && !ctx.win.isDestroyed()) ctx.win.destroy(); } catch { /* already gone */ }
+  for (const [pid, rec] of extPorts) {
+    if (rec.extId === extId) {
+      extPorts.delete(pid);
+      const other = rec.contentWc;
+      if (other && !other.isDestroyed()) other.executeJavaScript(`window.__larpPortClose && window.__larpPortClose(${JSON.stringify(pid)})`, true).catch(() => {});
+    }
+  }
+}
+function startAllBackgrounds() {
+  const cfg = readConfig();
+  const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  for (const ext of list) {
+    if (ext && ext.enabled !== false && ext.dir && fs.existsSync(path.join(ext.dir, 'manifest.json'))) {
+      void startBackground(ext);
+    }
+  }
+}
+function stopAllBackgrounds() {
+  for (const id of [...extContexts.keys()]) stopBackground(id);
+}
+async function openExtUi(extId, kind) {
+  const cfg = readConfig();
+  const ext = (Array.isArray(cfg.extensions) ? cfg.extensions : []).find((x) => x && x.id === extId);
+  if (!ext) return { ok: false, output: 'Extension not found.' };
+  let manifest;
+  try { manifest = storeExtensionManifest(ext.dir); } catch { return { ok: false, output: 'Cannot read manifest.' }; }
+  const file = kind === 'popup'
+    ? (manifest.action && manifest.action.default_popup)
+      || (manifest.browser_action && manifest.browser_action.popup)
+      || (manifest.page_action && manifest.page_action.popup) || ''
+    : manifest.options_page || (manifest.options_ui && manifest.options_ui.page) || '';
+  if (!file) return { ok: false, output: kind === 'popup' ? 'This extension has no popup page.' : 'This extension has no options page.' };
+  const existing = (extPages.get(extId) || []).find((p) => p.kind === kind && p.win && !p.win.isDestroyed());
+  if (existing) { existing.win.focus(); return { ok: true, output: '' }; }
+  const size = kind === 'popup' ? { width: 380, height: 560 } : { width: 940, height: 660 };
+  const w = new BrowserWindow({
+    ...size,
+    show: false,
+    resizable: kind !== 'popup',
+    autoHideMenuBar: true,
+    title: `${manifest.name || extId} — ${kind === 'popup' ? 'popup' : 'options'}`,
+    webPreferences: { preload: EXT_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  const entry = { win: w, contents: w.webContents, kind };
+  const arr = extPages.get(extId) || [];
+  arr.push(entry);
+  extPages.set(extId, arr);
+  w.on('closed', () => {
+    const a = extPages.get(extId) || [];
+    extPages.set(extId, a.filter((p) => p !== entry));
+  });
+  const head = extContextHead(ext, manifest);
+  w.webContents.on('did-finish-load', () => { w.webContents.executeJavaScript(head, true).catch(() => {}); });
+  const target = extFile(ext.dir, file);
+  if (!target || !fs.existsSync(target)) { w.destroy(); return { ok: false, output: `${kind} file not found: ${file}` }; }
+  try {
+    await w.loadFile(target);
+  } catch (e) {
+    w.destroy();
+    return { ok: false, output: String((e && e.message) || e) };
+  }
+  w.show();
+  return { ok: true, output: '' };
+}
+
 async function extInjectForUrl(url) {
   const cfg = readConfig();
   const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
   const enabled = list.filter((e) => e && e.enabled !== false && e.dir && fs.existsSync(path.join(e.dir, 'manifest.json')));
   if (!enabled.length) return null;
-  const scripts = [];
+  const parts = [];
   try {
-    const parsed = new URL(url);
     for (const ext of enabled) {
       const manifest = storeExtensionManifest(ext.dir);
-      const shim = extRuntimeShim(ext.id);
-      for (const cs of manifest.content_scripts || []) {
-        const matches = cs.matches || [];
-        const hit = matches.some((m) => {
-          if (m === '<all_urls>') return true;
-          try {
-            const u = new URL(m.replace('*://', 'https://').replace('/*', '/'));
-            return u.hostname.replace(/^\*\./, '') === parsed.hostname || parsed.hostname.endsWith(`.${u.hostname.replace(/^\*\./, '')}`);
-          } catch { return false; }
-        });
-        if (!hit) continue;
-        scripts.push(`window.__larpManifest=${JSON.stringify(manifest)};`);
-        scripts.push(shim);
-        for (const jsFile of cs.js || []) {
-          const jsPath = path.join(ext.dir, jsFile);
-          if (fs.existsSync(jsPath)) scripts.push(fs.readFileSync(jsPath, 'utf8'));
+      const matched = (manifest.content_scripts || []).filter((cs) => {
+        const matches = Array.isArray(cs.matches) ? cs.matches : [];
+        if (!matches.length) return false;
+        if (!matches.some((m) => urlMatchesPattern(m, url))) return false;
+        const excl = Array.isArray(cs.exclude_matches) ? cs.exclude_matches : [];
+        if (excl.some((m) => urlMatchesPattern(m, url))) return false;
+        return true;
+      });
+      if (!matched.length) continue;
+      parts.push(`window.__larpManifest=${JSON.stringify(manifest)};window.__larpI18n=window.__larpI18n||{};window.__larpI18n[${JSON.stringify(ext.id)}]=${JSON.stringify(loadExtMessages(ext.dir, manifest))};`);
+      parts.push(extRuntimeShim(ext.id));
+      for (const cs of matched) {
+        if (Array.isArray(cs.css)) {
+          let css = '';
+          for (const f of cs.css) {
+            const p = extFile(ext.dir, f);
+            if (p && fs.existsSync(p)) { try { css += `${fs.readFileSync(p, 'utf8')}\n`; } catch { /* skip */ } }
+          }
+          if (css.trim()) {
+            parts.push(`(function(){var s=document.createElement('style');s.setAttribute('data-larp-ext',${JSON.stringify(ext.id)});s.textContent=${JSON.stringify(css)};(document.head||document.documentElement).appendChild(s);})();`);
+          }
+        }
+        for (const f of Array.isArray(cs.js) ? cs.js : []) {
+          const p = extFile(ext.dir, f);
+          if (p && fs.existsSync(p)) { try { parts.push(fs.readFileSync(p, 'utf8')); } catch { /* skip */ } }
         }
       }
     }
   } catch { return null; }
-  return scripts.join('\n;\n') || null;
+  return parts.join('\n;\n') || null;
 }
 function backgroundsDir() {
   const dir = path.join(app.getPath('userData'), 'backgrounds');
@@ -665,28 +1101,212 @@ function registerIpc() {
   ipcMain.handle('apply-update', async () => applyUpdate());
   ipcMain.handle('get-latest-tag', async () => resolveLatestTag());
   ipcMain.handle('bg-save-file', async (e, payload) => saveBackgroundFile(payload));
+  // ---------- extension bridge IPC ----------
+  ipcMain.handle('ext-route-msg', async (e, payload) => {
+    const extId = payload && payload.extId;
+    const msg = payload && payload.msg;
+    if (typeof extId !== 'string') throw new Error('Bad extension id.');
+    const senderWc = e.sender;
+    const ctx = extContexts.get(extId);
+    const sender = senderFrom(senderWc, extId);
+    const isBg = Boolean(ctx && ctx.contents === senderWc);
+    if (!isBg && ctx && !ctx.contents.isDestroyed()) {
+      return await dispatchToContext(ctx.contents, extId, msg, sender);
+    }
+    const pages = extPages.get(extId) || [];
+    const target = pages.find((p) => p.contents !== senderWc && p.win && !p.win.isDestroyed());
+    if (!target) throw new Error('Could not establish connection. Receiving end does not exist.');
+    return await dispatchToContext(target.contents, extId, msg, sender);
+  });
+  ipcMain.handle('ext-storage-get', async (e, p) => {
+    const s = readExtStorage(p && p.extId);
+    return s[p && p.area] || {};
+  });
+  ipcMain.handle('ext-storage-set', async (e, p) => {
+    const s = readExtStorage(p.extId);
+    s[p.area] = Object.assign({}, s[p.area] || {}, p.obj || {});
+    writeExtStorage(p.extId, s);
+    return true;
+  });
+  ipcMain.handle('ext-storage-remove', async (e, p) => {
+    const s = readExtStorage(p.extId);
+    const area = s[p.area] || {};
+    (Array.isArray(p.keys) ? p.keys : [p.keys]).forEach((k) => { delete area[k]; });
+    s[p.area] = area;
+    writeExtStorage(p.extId, s);
+    return true;
+  });
+  ipcMain.handle('ext-storage-clear', async (e, p) => {
+    const s = readExtStorage(p.extId);
+    s[p.area] = {};
+    writeExtStorage(p.extId, s);
+    return true;
+  });
+  ipcMain.handle('ext-badge-set', async (e, p) => { writeExtMeta(p.extId, { badge: String(p.text || '') }); return true; });
+  ipcMain.handle('ext-badge-get', async (e, extId) => String(readExtMeta(extId).badge || ''));
+  ipcMain.handle('ext-badge-title-set', async (e, p) => { writeExtMeta(p.extId, { title: String(p.title || '') }); return true; });
+  ipcMain.handle('ext-badge-title-get', async (e, extId) => String(readExtMeta(extId).title || ''));
+  ipcMain.handle('ext-notify', async (e, p) => {
+    const opts = (p && p.opts) || {};
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('ext-notify', { title: String(opts.title || 'Extension'), message: String(opts.message || '') });
+    }
+    return true;
+  });
+  ipcMain.handle('ext-open-popup', async (e, extId) => openExtUi(String(extId), 'popup'));
+  ipcMain.handle('ext-open-options', async (e, extId) => openExtUi(String(extId), 'options'));
+  ipcMain.handle('ext-action-click', async (e, extId) => {
+    const ctx = extContexts.get(String(extId));
+    if (!ctx || ctx.contents.isDestroyed()) return { ok: false, output: 'No background page running for this extension.' };
+    const code = `window.__larpActionClicked && window.__larpActionClicked(${JSON.stringify(activeTabInfo())})`;
+    await ctx.contents.executeJavaScript(code, true);
+    return { ok: true };
+  });
+  ipcMain.handle('ext-tabs-query', async () => {
+    const out = [];
+    let i = 0;
+    for (const wc of extTabs.values()) {
+      if (wc.isDestroyed()) continue;
+      let url = '';
+      let title = '';
+      try { url = wc.getURL(); } catch { /* destroyed */ }
+      try { title = wc.getTitle(); } catch { /* destroyed */ }
+      out.push({ id: wc.id, url, title, active: wc.id === activeExtTab, index: i, windowId: 1 });
+      i += 1;
+    }
+    return out;
+  });
+  ipcMain.handle('ext-tabs-create', async (e, url) => {
+    const reqId = ++tabCreateSeq;
+    const target = String(url || '');
+    const p = new Promise((resolve) => {
+      const timer = setTimeout(() => { tabCreateResolvers.delete(reqId); resolve({ id: 0, url: target }); }, 6000);
+      tabCreateResolvers.set(reqId, { resolve, timer });
+    });
+    if (win && !win.isDestroyed()) win.webContents.send('open-tab-req', { reqId, url: target });
+    return p;
+  });
+  ipcMain.handle('ext-tab-created', async (e, payload) => {
+    const r = tabCreateResolvers.get(payload && payload.reqId);
+    if (r) {
+      clearTimeout(r.timer);
+      tabCreateResolvers.delete(payload.reqId);
+      r.resolve({ id: Number(payload.id) || 0, url: String(payload.url || '') });
+    }
+    return { ok: true };
+  });
+  ipcMain.handle('ext-tabs-send', async (e, p) => {
+    const target = extTabs.get(Number(p.tabId));
+    if (!target || target.isDestroyed()) throw new Error('Could not establish connection. Receiving end does not exist.');
+    const ctx = extContexts.get(p.extId);
+    let bgUrl = '';
+    if (ctx) { try { bgUrl = ctx.contents.getURL(); } catch { /* destroyed */ } }
+    const sender = { id: p.extId, url: bgUrl, title: '', tab: null };
+    return await dispatchToContext(target, p.extId, p.msg, sender);
+  });
+  ipcMain.handle('ext-tabs-remove', async (e, tabId) => {
+    if (win && !win.isDestroyed()) win.webContents.send('ext-tab-close', Number(tabId));
+    return true;
+  });
+  ipcMain.handle('ext-tabs-update', async (e, p) => {
+    if (win && !win.isDestroyed() && p && p.url) win.webContents.send('ext-tab-update', { id: Number(p.tabId), url: String(p.url) });
+    return true;
+  });
+  ipcMain.handle('ext-set-active-tab', async (e, id) => {
+    const next = Number(id) || 0;
+    if (next === activeExtTab) return true;
+    activeExtTab = next;
+    broadcastTabEvent({ type: 'activated', activeInfo: { tabId: activeExtTab, windowId: 1 } });
+    return true;
+  });
+  ipcMain.handle('ext-port-open', async (e, p) => {
+    const ctx = extContexts.get(p.extId);
+    if (!ctx || ctx.contents.isDestroyed()) throw new Error('No background page running.');
+    extPorts.set(String(p.pid), { extId: p.extId, contentWc: e.sender, bgWc: ctx.contents, name: String(p.name || '') });
+    const code = `window.__larpExtOnConnect && window.__larpExtOnConnect(${JSON.stringify(p.extId)}, ${JSON.stringify(String(p.pid))}, ${JSON.stringify(String(p.name || ''))})`;
+    await ctx.contents.executeJavaScript(code, true);
+    return true;
+  });
+  ipcMain.handle('ext-port-post', async (e, p) => {
+    const rec = extPorts.get(String(p.pid));
+    if (!rec) return false;
+    const from = e.sender;
+    const target = from === rec.contentWc ? rec.bgWc : from === rec.bgWc ? rec.contentWc : null;
+    if (!target || target.isDestroyed()) return false;
+    const code = `window.__larpPortMsg && window.__larpPortMsg(${JSON.stringify(String(p.pid))}, ${JSON.stringify(p.msg)})`;
+    await target.executeJavaScript(code, true).catch(() => {});
+    return true;
+  });
+  ipcMain.handle('ext-port-close', async (e, p) => {
+    const rec = extPorts.get(String(p.pid));
+    if (!rec) return false;
+    extPorts.delete(String(p.pid));
+    const from = e.sender;
+    const target = from === rec.contentWc ? rec.bgWc : rec.contentWc;
+    if (target && !target.isDestroyed()) {
+      await target.executeJavaScript(`window.__larpPortClose && window.__larpPortClose(${JSON.stringify(String(p.pid))})`, true).catch(() => {});
+    }
+    return true;
+  });
   ipcMain.handle('ext-list', async () => {
     const cfg = readConfig();
     const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter(Boolean);
     return list.map((e) => {
-      let name = e.name || e.id; let version = e.version || ''; let desc = '';
+      let name = e.name || e.id;
+      let version = e.version || '';
+      let desc = '';
+      let popup = '';
+      let options = '';
+      let background = '';
       try {
         const m = storeExtensionManifest(e.dir);
-        name = m.name || name; version = m.version || version; desc = m.description || '';
+        name = m.name || name;
+        version = m.version || version;
+        desc = m.description || '';
+        popup = (m.action && m.action.default_popup)
+          || (m.browser_action && m.browser_action.popup)
+          || (m.page_action && m.page_action.popup) || '';
+        options = m.options_page || (m.options_ui && m.options_ui.page) || '';
+        background = backgroundSpec(m) ? (m.background && m.background.page ? 'page' : 'scripts') : '';
       } catch { /* keep stored */ }
-      return { id: e.id, name, version, desc, dir: e.dir, enabled: e.enabled !== false };
+      const meta = readExtMeta(e.id);
+      const ctx = extContexts.get(e.id);
+      return {
+        id: e.id,
+        name,
+        version,
+        desc,
+        dir: e.dir,
+        enabled: e.enabled !== false,
+        popup,
+        options,
+        background,
+        badge: String(meta.badge || ''),
+        bgStatus: ctx ? ctx.status : '',
+      };
     });
   });
   ipcMain.handle('ext-toggle', async (e, id) => {
     const cfg = readConfig();
     const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).map((x) => x && x.id === id ? { ...x, enabled: !(x.enabled !== false) } : x);
     writeConfig({ extensions: list });
+    const entry = list.find((x) => x && x.id === id);
+    if (entry && entry.enabled !== false) void startBackground(entry);
+    else stopBackground(id);
     return { ok: true };
   });
   ipcMain.handle('ext-remove', async (e, id) => {
     const cfg = readConfig();
     const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.id !== id);
     writeConfig({ extensions: list });
+    stopBackground(id);
+    const victim = (cfg.extensions || []).find((x) => x && x.id === id);
+    if (victim && victim.dir && victim.dir.startsWith(path.join(app.getPath('userData'), 'extensions'))) {
+      try { fs.rmSync(victim.dir, { recursive: true, force: true }); } catch { /* leave files */ }
+    }
+    for (const kind of ['ext-storage', 'ext-meta']) {
+      try { fs.unlinkSync(extJsonPath(kind, id)); } catch { /* never stored */ }
+    }
     return { ok: true };
   });
   ipcMain.handle('ext-install-url', async (e, url) => {
@@ -708,7 +1328,8 @@ function registerIpc() {
     const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.id !== id);
     list.push({ id, name: manifest.name || id, version: manifest.version || '', dir, enabled: true });
     writeConfig({ extensions: list });
-    return { ok: true, output: `Installed ${manifest.name || id} (${manifest.version || ''}). Reload any open tab to activate its content scripts.` };
+    void startBackground({ id, dir, version: manifest.version || '' });
+    return { ok: true, output: `Installed ${manifest.name || id} (${manifest.version || ''}). Background started; reload any open tab to activate content scripts.` };
   });
   ipcMain.handle('ext-install-file', async (e, payload) => {
     const name = sanitizeExtName(payload && payload.name ? payload.name : 'extension');
@@ -728,7 +1349,8 @@ function registerIpc() {
     const finalId = manifest.key ? id || name : (id || name);
     list.push({ id: finalId, name: manifest.name || name, version: manifest.version || '', dir, enabled: true });
     writeConfig({ extensions: list });
-    return { ok: true, output: `Installed ${manifest.name || name} (${manifest.version || ''}). Reload any open tab to activate its content scripts.` };
+    void startBackground({ id: finalId, dir, version: manifest.version || '' });
+    return { ok: true, output: `Installed ${manifest.name || name} (${manifest.version || ''}). Background started; reload any open tab to activate content scripts.` };
   });
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
@@ -741,6 +1363,23 @@ app.on('web-contents-created', (event, contents) => {
   const type = contents.getType();
   if (type !== 'window' && type !== 'webview') return;
   applyWebRtcPolicy(contents);
+  if (type === 'webview') {
+    extTabs.set(contents.id, contents);
+    const tabObj = () => {
+      let url = '';
+      let title = '';
+      try { url = contents.getURL(); } catch { /* destroyed */ }
+      try { title = contents.getTitle(); } catch { /* destroyed */ }
+      return { id: contents.id, url, title, active: contents.id === activeExtTab, windowId: 1 };
+    };
+    contents.on('did-navigate', () => broadcastTabEvent({ type: 'updated', tabId: contents.id, changeInfo: { url: contents.getURL(), status: 'loading' }, tab: tabObj() }));
+    contents.on('did-finish-load', () => broadcastTabEvent({ type: 'updated', tabId: contents.id, changeInfo: { url: contents.getURL(), status: 'complete' }, tab: tabObj() }));
+    contents.on('destroyed', () => {
+      extTabs.delete(contents.id);
+      if (activeExtTab === contents.id) activeExtTab = 0;
+      broadcastTabEvent({ type: 'removed', tabId: contents.id, removeInfo: { windowId: 1, isWindowClosing: false } });
+    });
+  }
   contents.on('dom-ready', async () => {
     if (contents.getType() !== 'webview') return;
     const url = contents.getURL();
@@ -761,10 +1400,11 @@ app.on('web-contents-created', (event, contents) => {
   });
   if (type === 'window') {
     contents.on('will-attach-webview', (e, webPreferences, params) => {
-      delete webPreferences.preload;
+      webPreferences.preload = EXT_PRELOAD;
       webPreferences.nodeIntegration = false;
       webPreferences.contextIsolation = true;
-      if (!/^(https?|about):/i.test(params.src)) params.src = 'about:blank';
+      webPreferences.sandbox = false;
+      if (!/^(https?|about|larp-ext):/i.test(params.src)) params.src = 'about:blank';
     });
   }
 });
@@ -789,11 +1429,13 @@ app.whenReady().then(() => {
     void applyProxy(config);
   }
   registerIpc();
+  registerExtProtocol();
   createWindow();
+  startAllBackgrounds();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 let opsecCleared = false;
-app.on('before-quit', () => { torStop(); });
+app.on('before-quit', () => { torStop(); stopAllBackgrounds(); });
 app.on('before-quit', (event) => {
   const cfg = readConfig();
   if (cfg.opsecClearOnQuit && !opsecCleared) {

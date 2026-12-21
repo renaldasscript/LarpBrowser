@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.5.3';
+let version = '1.6.0';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -30,6 +30,15 @@ contextBridge.exposeInMainWorld('larp', {
   extRemove: (id) => ipcRenderer.invoke('ext-remove', id),
   extInstallUrl: (url) => ipcRenderer.invoke('ext-install-url', url),
   extInstallFile: (payload) => ipcRenderer.invoke('ext-install-file', payload),
+  extOpenPopup: (id) => ipcRenderer.invoke('ext-open-popup', id),
+  extOpenOptions: (id) => ipcRenderer.invoke('ext-open-options', id),
+  extActionClick: (id) => ipcRenderer.invoke('ext-action-click', id),
+  extSetActiveTab: (id) => ipcRenderer.invoke('ext-set-active-tab', id),
+  extTabCreated: (payload) => ipcRenderer.invoke('ext-tab-created', payload),
+  onOpenTabReq: on('open-tab-req'),
+  onExtNotify: on('ext-notify'),
+  onExtTabClose: on('ext-tab-close'),
+  onExtTabUpdate: on('ext-tab-update'),
   bgSaveFile: (payload) => ipcRenderer.invoke('bg-save-file', payload),
   syncConfig: (cfg) => ipcRenderer.send('sync-config', cfg),
   clearData: () => ipcRenderer.invoke('clear-data'),

@@ -104,21 +104,44 @@ your Proton WireGuard config directly instead. Tor mode needs no account.
 
 ## Chrome extensions
 
-Click the extensions (layers) toolbar button, or Settings → Chrome extensions:
+Click the **Extensions** pill in the toolbar (right next to the VPN pill):
 
 - Paste a **Chrome Web Store page link** (it fetches the official `.crx`) or a
   direct `.crx` URL, or pick a local **`.crx` / unzipped-extension `.zip`** file.
 - Installed extensions live in your profile's `extensions/` folder and load on
-  every launch. **Content scripts run in matching tabs** (reload a tab after
-  installing) with a `chrome.*` shim: `runtime.getURL/getManifest`,
-  `storage.local/sync/session` (persisted), plus stubs for `tabs`/messaging.
-- **Honest limits:** this is Electron/Chromium without the full Chrome
-  extension runtime — **MV3 service workers, action/options popups,
-  `declarativeNetRequest` rule APIs, and native messaging do not run.**
-  Content-script extensions (dark-mode toggles, redirectors, simple cleaners)
-  work; extensions that need background pages/popups won't fully function.
-  Only install extensions you trust — they run inside pages like any other
-  content script.
+  every launch; **Remove** deletes their files, storage and background.
+
+What actually runs:
+
+- **Content scripts** — injected into matching tabs on reload, with real
+  match-pattern matching (`<all_urls>`, `*://host/*`, `*.example.com`, …),
+  `exclude_matches`, and injected `content_scripts` CSS.
+- **Backgrounds** — MV2 `background.page` opens as a real hidden page; MV2
+  `background.scripts` and classic MV3 `service_worker` run in a hidden window
+  with an `importScripts` polyfill. `onInstalled` (install/update), `onMessage`
+  and `onConnect` fire normally.
+- **Popups & options** — the panel's **Popup** / **Options** buttons open the
+  extension's real `popup.html` / options page in a window with the full shim;
+  an extension without a popup fires `action.onClicked` instead.
+- **Messaging** — `chrome.runtime.sendMessage` / `onMessage` (async responses
+  supported) and long-lived `runtime.connect` ports route between content
+  scripts, backgrounds and pages.
+- **`chrome.storage`** — `local` / `sync` / `session` are shared across every
+  context of an extension and persisted to disk (no more per-site localStorage).
+- **`chrome.tabs`** — real `query` (with `url` pattern filtering), `create`,
+  `get`, `sendMessage`, `remove`, `update`, plus `onUpdated` / `onRemoved` /
+  `onActivated` events.
+- **`chrome.action` / `browserAction`** — `setBadgeText` (badge shows in the
+  panel list), `setTitle`, `openPopup`, `onClicked`.
+- **`chrome.notifications`** — `create()` shows as a LarpBrowser toast.
+- **`chrome.i18n`** — `_locales` messages with `$1` placeholders.
+- **`chrome.runtime.getURL`** — resolves to the built-in `larp-ext://` scheme,
+  so extension assets (icons, HTML, `web_accessible_resources`) load from disk.
+
+**Not available:** MV3 module-type (`"type": "module"`) service workers,
+`chrome.debugger`, `chrome.webRequest`, `declarativeNetRequest`,
+native messaging, and isolated-world content scripts (scripts run in the page
+world). Only install extensions you trust — content scripts run with the page.
 
 ## VPN & onion routing (super OPSEC)
 

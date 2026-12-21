@@ -53,6 +53,7 @@ const el = {};
  'update-pill','update-pill-label',
  'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status','vpn-install-help',
  'ext-btn','ext-url','ext-install-url-btn','ext-file','ext-list','ext-status',
+ 'ext-modal','ext-close','ext-open-from-settings',
  'proton-create','proton-signin','proton-get-config','proton-server-label','proton-file','proton-connect','proton-disconnect','proton-status','proton-account-line','proton-config-line',
  'set-bg-url','bg-apply-url','bg-file','set-bg-sound','set-bg-dim','bg-clear','bg-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
@@ -210,6 +211,7 @@ function activate(id) {
   el.newtab.classList.toggle('hidden', hasPage);
   el.omnibox.value = hasPage ? safeUrl(tab.webview) || tab.url || '' : '';
   updateNavState(); updateStar(); updateBrandLogo(); renderTabs();
+  try { window.larp.extSetActiveTab(hasPage && tab.webview ? tab.webview.getWebContentsId() : 0); } catch { /* guest not attached yet */ }
   if (hasPage) { try { tab.webview.focus(); } catch { /* not ready */ } } else { el.ntSearch.focus(); }
 }
 function updateNavState() {
@@ -785,6 +787,8 @@ function renderVpnStatus() {
 }
 function openVpn() { renderVpnStatus(); renderWgProfiles(); el.vpnModal.classList.remove('hidden'); }
 function closeVpn() { el.vpnModal.classList.add('hidden'); }
+function openExtModal() { void renderExtensions(); el.extModal.classList.remove('hidden'); if (el.extUrl) el.extUrl.focus(); }
+function closeExtModal() { el.extModal.classList.add('hidden'); }
 
 function loadWgProfiles() { return loadJSON('larp.wgProfiles', []); }
 function saveWgProfiles(list) { localStorage.setItem('larp.wgProfiles', JSON.stringify(list)); }
@@ -914,18 +918,58 @@ async function renderExtensions() {
   el.extList.replaceChildren(...list.map((ext) => {
     const row = document.createElement('div'); row.className = 'ext-row';
     const info = document.createElement('div'); info.className = 'ext-info';
-    const name = document.createElement('strong'); name.textContent = ext.name || ext.id;
+    const name = document.createElement('strong');
+    name.textContent = ext.badge ? `${ext.name || ext.id} · ${ext.badge}` : (ext.name || ext.id);
     const meta = document.createElement('span'); meta.className = 'ext-meta';
-    meta.textContent = `${ext.version ? `v${ext.version} · ` : ''}${ext.enabled ? 'enabled' : 'disabled'}`;
+    const bits = [];
+    if (ext.version) bits.push(`v${ext.version}`);
+    bits.push(ext.enabled ? 'enabled' : 'disabled');
+    if (ext.background) bits.push(ext.bgStatus === 'running' ? 'background running' : (ext.bgStatus || 'background'));
+    else bits.push('content scripts only');
+    if (ext.popup) bits.push('popup');
+    if (ext.options) bits.push('options');
+    meta.textContent = bits.join(' · ');
     info.append(name, meta);
+    if (ext.desc) {
+      const d = document.createElement('span'); d.className = 'ext-desc'; d.textContent = ext.desc;
+      info.append(d);
+    }
+    const actions = document.createElement('div'); actions.className = 'ext-actions';
+    if (ext.popup || ext.background) {
+      const act = document.createElement('button'); act.className = 'btn inline';
+      act.textContent = ext.popup ? 'Popup' : 'Action';
+      act.addEventListener('click', async () => {
+        if (ext.popup) {
+          const r = await window.larp.extOpenPopup(ext.id);
+          if (r && !r.ok) showToast(r.output || 'Could not open popup', true);
+        } else {
+          const r = await window.larp.extActionClick(ext.id);
+          if (r && !r.ok) showToast(r.output || 'No background running for this extension', true);
+        }
+      });
+      actions.append(act);
+    }
+    if (ext.options) {
+      const opt = document.createElement('button'); opt.className = 'btn inline';
+      opt.textContent = 'Options';
+      opt.addEventListener('click', async () => {
+        const r = await window.larp.extOpenOptions(ext.id);
+        if (r && !r.ok) showToast(r.output || 'Could not open options page', true);
+      });
+      actions.append(opt);
+    }
     const toggle = document.createElement('button'); toggle.className = 'btn inline'; toggle.textContent = ext.enabled ? 'Disable' : 'Enable';
     toggle.addEventListener('click', async () => { await window.larp.extToggle(ext.id); await renderExtensions(); });
     const remove = document.createElement('button'); remove.className = 'btn danger inline'; remove.textContent = 'Remove';
     remove.addEventListener('click', async () => { await window.larp.extRemove(ext.id); await renderExtensions(); });
-    row.append(info, toggle, remove);
+    actions.append(toggle, remove);
+    row.append(info, actions);
     return row;
   }));
-  el.extStatus.textContent = list.length ? `${list.length} extension(s) installed. Reload open tabs to activate new ones.` : 'No extensions installed yet.';
+  const running = list.filter((x) => x.bgStatus === 'running').length;
+  el.extStatus.textContent = list.length
+    ? `${list.length} extension(s) installed${running ? ` · ${running} background(s) running` : ''}. Reload open tabs to activate new content scripts.`
+    : 'No extensions installed yet.';
 }
 async function installExtFromUrl() {
   const url = el.extUrl.value.trim();
@@ -953,7 +997,10 @@ el.extFile.addEventListener('change', async () => {
   el.extFile.value = '';
   await renderExtensions();
 });
-el.extBtn.addEventListener('click', () => toggleSettings(true));
+el.extBtn.addEventListener('click', openExtModal);
+el.extClose.addEventListener('click', closeExtModal);
+el.extModal.addEventListener('click', (e) => { if (e.target === el.extModal) closeExtModal(); });
+if (el.extOpenFromSettings) el.extOpenFromSettings.addEventListener('click', openExtModal);
 // ---------- built-in Proton VPN ----------
 function protonProfileName() {
   return loadJSON('larp.protonProfile', null) || '';
@@ -1504,6 +1551,38 @@ renderWgProfiles();
 renderVpnProviders();
 void renderExtensions();
 refreshProtonPanel();
+
+// ---------- extension <-> tab plumbing ----------
+function tabByWcId(wcId) {
+  for (const t of state.tabs) {
+    if (!t.webview) continue;
+    try { if (t.webview.getWebContentsId() === wcId) return t; } catch { /* detached */ }
+  }
+  return null;
+}
+window.larp.onOpenTabReq(({ reqId, url }) => {
+  const tab = createTab(url || 'about:blank');
+  const started = Date.now();
+  const poll = () => {
+    let wcId = 0;
+    try { wcId = tab.webview ? tab.webview.getWebContentsId() : 0; } catch { /* not attached */ }
+    if (wcId) { window.larp.extTabCreated({ reqId, id: wcId, url: url || '' }); return; }
+    if (Date.now() - started < 6000) setTimeout(poll, 120);
+    else window.larp.extTabCreated({ reqId, id: 0, url: url || '' });
+  };
+  setTimeout(poll, 150);
+});
+window.larp.onExtNotify(({ title, message }) => {
+  showToast(message ? `${title}: ${message}` : title, false);
+});
+window.larp.onExtTabClose((wcId) => {
+  const tab = tabByWcId(wcId);
+  if (tab) closeTab(tab.id);
+});
+window.larp.onExtTabUpdate(({ id, url }) => {
+  const tab = tabByWcId(id);
+  if (tab && url) openInTab(tab, url);
+});
 checkForUpdates(false);
 setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 30 * 60 * 1000);
 window.addEventListener('focus', () => {

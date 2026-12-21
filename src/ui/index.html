@@ -32,7 +32,7 @@
     </div>
     <button id="update-pill" class="update-pill checking" title="Checking for updates…"><span class="update-dot"></span><span id="update-pill-label">Checking…</span></button>
     <button id="vpn-btn" class="vpn-pill" title="VPN & onion routing"><span class="vpn-dot"></span><span id="vpn-btn-label">No VPN</span></button>
-    <button id="ext-btn" class="iconbtn" title="Extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>
+    <button id="ext-btn" class="vpn-pill ext-pill" title="Extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span id="ext-btn-label">Extensions</span></button>
     <button id="profile-btn" class="avatar" title="Sign in">?</button>
     <button id="btn-settings" class="iconbtn" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg></button>
   </div>
@@ -266,6 +266,22 @@
   </div>
 </div>
 
+<!-- EXTENSIONS -->
+<div id="ext-modal" class="modal hidden">
+  <div class="modal-card wide">
+    <div class="panel-head"><h2>Extensions</h2><button id="ext-close" class="iconbtn">×</button></div>
+    <p class="fineprint">Install Chrome extensions from a Web Store page link, a direct <code>.crx</code> URL, or a local <code>.crx</code> / <code>.zip</code> file. Content scripts run on matching sites (reload a tab after installing), backgrounds run headless, popups and options pages open as real windows, and <code>chrome.storage</code> is shared on disk across every context of an extension.</p>
+    <label class="lbl">Web Store page or .crx URL<input id="ext-url" class="field" type="text" placeholder="https://chromewebstore.google.com/detail/... or https://example.com/ext.crx"/></label>
+    <div class="btn-row">
+      <button id="ext-install-url-btn" class="btn primary">Install from URL</button>
+      <label class="btn filebtn">Install .crx / .zip file<input id="ext-file" type="file" accept=".crx,.zip,application/octet-stream"hidden/></label>
+    </div>
+    <div id="ext-list" class="ext-list"></div>
+    <p class="fineprint" id="ext-status">No extensions installed yet.</p>
+    <p class="fineprint">Not available in this build: MV3 module-type service workers, <code>chrome.debugger</code>, <code>chrome.webRequest</code>, native messaging. Classic MV2/MV3 backgrounds, content scripts, action popups, options pages, messaging, ports, storage, tabs and notifications all work — see README.</p>
+  </div>
+</div>
+
 <!-- SETTINGS / CUSTOMIZE -->
 <aside id="settings">
   <div class="panel-head"><h2>Customize LarpBrowser</h2><button id="settings-close" class="iconbtn">×</button></div>
@@ -358,12 +374,8 @@
     </section>
 
     <section class="setting"><h3>Chrome extensions</h3>
-      <p class="fineprint">Install from a Chrome Web Store page link, a direct `.crx` URL, or a local `.crx` / extension folder zip. Content scripts + a `chrome.*` runtime/storage shim run in tabs (reload a tab after installing). MV3 service workers and action popups are not supported in this build — see README.</p>
-      <label class="lbl">Web Store page or .crx URL<input id="ext-url" class="field" type="text" placeholder="https://chromewebstore.google.com/detail/... or https://example.com/ext.crx"/></label>
-      <button id="ext-install-url-btn" class="btn primary">Install from URL</button>
-      <label class="btn filebtn">Install .crx / .zip file<input id="ext-file" type="file" accept=".crx,.zip,application/octet-stream"hidden/></label>
-      <div id="ext-list" class="ext-list"></div>
-      <p class="fineprint" id="ext-status">No extensions installed yet.</p>
+      <p class="fineprint">Extensions live in their own tab — click <strong>Extensions</strong> next to the VPN pill in the toolbar.</p>
+      <button id="ext-open-from-settings" class="btn">Open Extensions tab</button>
     </section>
 
     <section class="setting"><h3>Updates</h3>
@@ -381,7 +393,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.5.3 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.6.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 
