@@ -423,6 +423,9 @@ function extRuntimeShim(extId) {
   C.runtime.onMessage = { addListener: function (f) { if (typeof f === 'function') msgL.push(f); }, removeListener: function (f) { var i = msgL.indexOf(f); if (i >= 0) msgL.splice(i, 1); } };
   C.runtime.onInstalled = { addListener: function (f) { if (typeof f === 'function') instL.push(f); }, removeListener: function () {} };
   C.runtime.onConnect = { addListener: function (f) { if (typeof f === 'function') connL.push(f); }, removeListener: function () {} };
+  ['onStartup', 'onSuspend', 'onSuspendComplete', 'onConnectExternal', 'onMessageExternal', 'onUpdateAvailable', 'onBrowserUpdateAvailable', 'onPerformanceWarning', 'onRestartRequired'].forEach(function (ev) {
+    if (!C.runtime[ev]) C.runtime[ev] = { addListener: function () {}, removeListener: function () {} };
+  });
   window.__larpExtOnInstalled = function (d) { instL.slice().forEach(function (f) { try { f(d); } catch (e) {} }); };
   window.__larpExtDispatch = function (extId, msg, sender) {
     sender = sender || {};
@@ -525,6 +528,9 @@ function extRuntimeShim(extId) {
     onRemoved: { addListener: function (f) { if (typeof f === 'function') rmL.push(f); }, removeListener: function () {} },
     onActivated: { addListener: function (f) { if (typeof f === 'function') actL.push(f); }, removeListener: function () {} }
   };
+  ['onCreated', 'onMoved', 'onSelectionChanged', 'onHighlighted', 'onReplaced', 'onZoomChange', 'onAttached', 'onDetached'].forEach(function (ev) {
+    if (!C.tabs[ev]) C.tabs[ev] = { addListener: function () {}, removeListener: function () {} };
+  });
   if (B && B.onTabsEvent) {
     B.onTabsEvent(function (p) {
       if (!p) return;
@@ -581,6 +587,61 @@ function extRuntimeShim(extId) {
     getAcceptLanguages: function (cb) { var l = [navigator.language || 'en']; if (typeof cb === 'function') cb(l); return Promise.resolve(l); }
   };
   C.extension = { getURL: C.runtime.getURL, inIncognitoContext: false, getBackgroundPage: function (cb) { if (typeof cb === 'function') cb(null); } };
+  // Namespaces this runtime doesn't implement become callable auto-objects
+  // with inert events: a background that merely REGISTERS a listener
+  // (permissions.onAdded, proxy.settings.onChange, privacy.*, DNR.*) boots
+  // instead of dying on ".addListener of undefined". Real namespaces above
+  // are never touched.
+  function larpMkEvent() {
+    return {
+      addListener: function () {}, removeListener: function () {}, hasListener: function () { return false; },
+      addRules: function () {}, removeRules: function () {},
+      getRules: function (cb) { if (typeof cb === 'function') cb([]); },
+      hasRules: function (cb) { if (typeof cb === 'function') cb(false); }
+    };
+  }
+  function larpAuto() {
+    var fn = function () {
+      var args = Array.prototype.slice.call(arguments), cb = null;
+      for (var i = args.length - 1; i >= 0; i--) if (typeof args[i] === 'function') { cb = args[i]; break; }
+      var nm = String(fn.larpName || '');
+      var def = /contains|has[A-Z]|is[A-Z]|test/.test(nm) ? true : larpAuto();
+      if (cb) setTimeout(function () { try { cb(def); } catch (e) {} }, 0);
+      return Promise.resolve(def);
+    };
+    return new Proxy(fn, {
+      get: function (t, p) {
+        if (typeof p === 'symbol') return Reflect.get(t, p);
+        if (p === 'then' || p === 'toJSON' || p === 'constructor' || p === 'prototype') return undefined;
+        if (p === 'name' || p === 'length' || p === 'caller' || p === 'arguments' || p === 'callee') return Reflect.get(t, p);
+        if (/^on[A-Z]/.test(p)) { if (!t[p]) t[p] = larpMkEvent(); return t[p]; }
+        if (p in t) return t[p];
+        var child = larpAuto();
+        try { child.larpName = p; } catch (e) {}
+        t[p] = child;
+        return child;
+      },
+      apply: function (t, self, a) { return Reflect.apply(t, self, a); }
+    });
+  }
+  ['proxy', 'privacy', 'webRequest', 'declarativeNetRequest', 'scripting', 'permissions', 'idle', 'alarms', 'bookmarks', 'history', 'downloads', 'cookies', 'contextMenus', 'omnibox', 'management', 'commands', 'webNavigation', 'offscreen', 'debugger', 'pageCapture', 'tabCapture', 'desktopCapture', 'contentSettings', 'identity', 'power', 'system', 'tts', 'gcm', 'enterprise', 'platformKeys', 'sockets', 'usb', 'serial', 'hid', 'fileSystemProvider', 'documentScan', 'printing', 'printerProvider', 'accessibilityFeatures', 'autofill', 'loginState', 'vpnProvider'].forEach(function (ns) { if (!C[ns]) C[ns] = larpAuto(); });
+  // Every hand-built event object gains hasListener — extensions check it
+  // before re-registering, and the old literals only carried add/remove and
+  // threw "t.hasListener is not a function" mid-boot.
+  (function larpPatchAll(o, depth, seen) {
+    if (!o || (typeof o !== 'object' && typeof o !== 'function') || depth > 5 || seen.has(o)) return;
+    seen.add(o);
+    if (typeof o.addListener === 'function' && typeof o.removeListener === 'function' && typeof o.hasListener !== 'function') {
+      var set = [];
+      var oa = o.addListener, orl = o.removeListener;
+      o.addListener = function (f) { if (typeof f === 'function') set.push(f); try { return oa.call(o, f); } catch (e) {} };
+      o.removeListener = function (f) { var i = set.indexOf(f); if (i >= 0) set.splice(i, 1); try { return orl.call(o, f); } catch (e) {} };
+      o.hasListener = function (f) { return set.indexOf(f) >= 0; };
+    }
+    var keys = [];
+    try { keys = Object.keys(o); } catch (e) { return; }
+    for (var i = 0; i < keys.length; i++) { try { larpPatchAll(o[keys[i]], depth + 1, seen); } catch (e) {} }
+  })(C, 0, new Set());
   window.__larpManifest = window.__larpManifest || {};
   } catch (e) { try { console.error('larp ext shim', ID, e); } catch (x) {} }
 })();`;
@@ -643,12 +704,37 @@ function registerExtProtocol() {
       const dir = extDirById(extId);
       if (!dir) return new Response('Extension not found', { status: 404 });
       const rel = decodeURIComponent(u.pathname || '/').replace(/^\/+/, '');
-      const abs = extFile(dir, rel);
-      if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return new Response('Not found', { status: 404 });
-      const body = fs.readFileSync(abs);
-      return new Response(body, {
+      // Synthetic blank document: background service workers load it so their
+      // origin is larp-ext://<id> instead of about:blank's "null" — which is
+      // what the CORS pass below (and Proton-style API fetches) key on.
+      const isBlank = rel === '__blank.html';
+      let abs = null;
+      if (!isBlank) {
+        abs = extFile(dir, rel);
+        if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) return new Response('Not found', { status: 404 });
+      }
+      const body = isBlank
+        ? Buffer.from('<!doctype html><html><head></head><body></body></html>')
+        : fs.readFileSync(abs);
+      const mime = isBlank ? 'text/html' : (EXT_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream');
+      let out = body;
+      if (mime.startsWith('text/html')) {
+        // Extension pages need chrome.* BEFORE their first script runs —
+        // polyfills throw "should only be loaded in a browser extension" if
+        // page scripts get there first. Inject the shim as the first element
+        // of <head>; the head itself is idempotent (guarded).
+        try {
+          const manifest = storeExtensionManifest(dir);
+          const head = extContextHead({ id: extId, dir }, manifest).replace(/<\//g, '<\\/');
+          const html = body.toString('utf8');
+          if (/<head[^>]*>/i.test(html)) out = Buffer.from(html.replace(/<head([^>]*)>/i, (m, a) => `<head${a}><script>${head}</script>`), 'utf8');
+          else if (/<html[^>]*>/i.test(html)) out = Buffer.from(html.replace(/<html([^>]*)>/i, (m, a) => `<html${a}><script>${head}</script>`), 'utf8');
+          else out = Buffer.from(`<script>${head}</script>${html}`, 'utf8');
+        } catch { /* serve the raw file rather than fail the load */ }
+      }
+      return new Response(out, {
         headers: {
-          'content-type': EXT_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream',
+          'content-type': mime,
           'cache-control': 'no-cache',
         },
       });
@@ -656,6 +742,9 @@ function registerExtProtocol() {
       return new Response('Error', { status: 500 });
     }
   });
+}
+function extPageUrl(extId, rel) {
+  return `larp-ext://${encodeURIComponent(extId)}/${String(rel).split('/').map(encodeURIComponent).join('/')}`;
 }
 function senderFrom(wc, extId) {
   let url = '';
@@ -665,7 +754,7 @@ function senderFrom(wc, extId) {
   return { id: extId || '', url, title, tab: { id: wc.id, url, title } };
 }
 async function dispatchToContext(contents, extId, msg, sender) {
-  if (!contents || contents.isDestroyed()) throw new Error('Could not establish connection. Receiving end does not exist.');
+  if (!contents || contents.isDestroyed()) return { __larpNoReceiver: true };
   const code = `window.__larpExtDispatch && window.__larpExtDispatch(${JSON.stringify(extId)}, ${JSON.stringify(msg)}, ${JSON.stringify(sender || {})})`;
   return await contents.executeJavaScript(code, true);
 }
@@ -696,7 +785,10 @@ function loadExtMessages(dir, manifest) {
 }
 function extContextHead(ext, manifest) {
   const i18n = loadExtMessages(ext.dir, manifest);
-  return `window.__larpManifest=${JSON.stringify(manifest)};window.__larpI18n=window.__larpI18n||{};window.__larpI18n[${JSON.stringify(ext.id)}]=${JSON.stringify(i18n)};window.__larpExtCtx="background";` + extRuntimeShim(ext.id);
+  // Idempotent: the same head can reach a context from the protocol HTML
+  // injection AND from did-finish-load — the guard makes the second run a
+  // no-op instead of resetting listener arrays page scripts already filled.
+  return `if(!window.__larpExtHead){window.__larpExtHead=1;window.__larpManifest=${JSON.stringify(manifest)};window.__larpI18n=window.__larpI18n||{};window.__larpI18n[${JSON.stringify(ext.id)}]=${JSON.stringify(i18n)};window.__larpExtCtx="background";` + extRuntimeShim(ext.id) + `}`;
 }
 function backgroundSpec(manifest) {
   const bg = manifest.background || {};
@@ -748,9 +840,11 @@ async function startBackground(ext) {
           .then(() => maybeFireInstalled(ext, w.webContents))
           .catch(() => {});
       });
-      await w.loadFile(pagePath);
+      // Served through larp-ext:// so the shim is injected ahead of the
+      // page's own scripts (loadFile + did-finish-load ran too late).
+      await w.loadURL(extPageUrl(ext.id, spec.file));
     } else {
-      await w.loadURL('about:blank');
+      await w.loadURL(extPageUrl(ext.id, '__blank.html'));
       const first = String(spec.files[0] || '').replace(/\\/g, '/');
       const baseDir = first.includes('/') ? first.replace(/\/[^/]*$/, '') : '';
       const poly = `(function(){var base=${JSON.stringify(`larp-ext://${ext.id}/${baseDir ? `${baseDir}/` : ''}`)};self.__larpBase=base;if(typeof self.importScripts!=='function'){self.importScripts=function(){for(var i=0;i<arguments.length;i++){var u=new URL(arguments[i],base).href;var x=new XMLHttpRequest();x.open('GET',u,false);x.send();if(x.status>=400)throw new Error('importScripts failed: '+u);(0,eval)(x.responseText);}};}self.clients=self.clients||{claim:function(){return Promise.resolve();},matchAll:function(){return Promise.resolve([]);},get:function(){return Promise.resolve(null);},openWindow:function(){return Promise.resolve(null);}};self.registration=self.registration||{scope:base,active:null,showNotification:function(){return Promise.resolve();},update:function(){return Promise.resolve();}};})();`;
@@ -759,12 +853,30 @@ async function startBackground(ext) {
         const p = extFile(ext.dir, f);
         if (p && fs.existsSync(p)) code += `\n;\n${fs.readFileSync(p, 'utf8')}`;
       }
-      await w.webContents.executeJavaScript(code, true);
+      // Top-level try inside one function: every cross-eval binding the shim
+      // needs lives on window./self, so nothing leaks out of scope — and the
+      // real exception (line + stack) survives instead of Electron's generic
+      // "Script failed to execute" rejection, which made broken backgrounds
+      // impossible to debug.
+      const wrapped = `(function(){try{${code}\n}catch(e){window.__larpBgError=String((e&&e.stack)||e);throw e;}})()`;
+      try {
+        await w.webContents.executeJavaScript(wrapped, true);
+      } catch (e) {
+        let real = '';
+        try { real = await w.webContents.executeJavaScript('window.__larpBgError || ""', true); } catch { /* window gone */ }
+        throw new Error(real || ((e && e.message) || String(e)));
+      }
+      // Async throws inside the background surface here, not in the boot
+      // rejection — pipe error-level console to stderr so they're visible.
+      w.webContents.on('console-message', (ce, level, message, line, sourceId) => {
+        if (level >= 3) console.error(`[ext-bg ${ext.id}] ${message} (${sourceId || '?'}:${line || '?'})`);
+      });
       maybeFireInstalled(ext, w.webContents);
     }
     ctx.status = 'running';
   } catch (e) {
     ctx.status = `error: ${(e && e.message) || e}`;
+    console.error(`[ext-bg ${ext.id}] boot failed: ${(e && e.message) || e}`);
   }
 }
 function stopBackground(extId) {
@@ -824,11 +936,19 @@ async function openExtUi(extId, kind) {
     extPages.set(extId, a.filter((p) => p !== entry));
   });
   const head = extContextHead(ext, manifest);
-  w.webContents.on('did-finish-load', () => { w.webContents.executeJavaScript(head, true).catch(() => {}); });
+  w.webContents.on('console-message', (ce, level, message, line, sourceId) => {
+    if (level >= 3) console.error(`[ext-${kind} ${ext.id}] ${message} (${sourceId || '?'}:${line || '?'})`);
+  });
+  w.webContents.on('did-finish-load', () => {
+    w.webContents.executeJavaScript(head, true).catch((e) => {
+      console.error(`[ext-${kind} ${ext.id}] head failed: ${(e && e.message) || e}`);
+    });
+  });
   const target = extFile(ext.dir, file);
   if (!target || !fs.existsSync(target)) { w.destroy(); return { ok: false, output: `${kind} file not found: ${file}` }; }
   try {
-    await w.loadFile(target);
+    // Through larp-ext:// so the shim lands before popup/options scripts run.
+    await w.loadURL(extPageUrl(ext.id, file));
   } catch (e) {
     w.destroy();
     return { ok: false, output: String((e && e.message) || e) };
@@ -1206,7 +1326,10 @@ function registerIpc() {
     }
     const pages = extPages.get(extId) || [];
     const target = pages.find((p) => p.contents !== senderWc && p.win && !p.win.isDestroyed());
-    if (!target) throw new Error('Could not establish connection. Receiving end does not exist.');
+    // No receiver: Chrome hands the sender lastError("Could not establish
+    // connection...") — return a sentinel instead of throwing so Electron
+    // stops logging every correct no-receiver as a crashed handler.
+    if (!target) return { __larpNoReceiver: true };
     return await dispatchToContext(target.contents, extId, msg, sender);
   });
   ipcMain.handle('ext-storage-get', async (e, p) => {
@@ -1288,7 +1411,7 @@ function registerIpc() {
   });
   ipcMain.handle('ext-tabs-send', async (e, p) => {
     const target = extTabs.get(Number(p.tabId));
-    if (!target || target.isDestroyed()) throw new Error('Could not establish connection. Receiving end does not exist.');
+    if (!target || target.isDestroyed()) return { __larpNoReceiver: true };
     const ctx = extContexts.get(p.extId);
     let bgUrl = '';
     if (ctx) { try { bgUrl = ctx.contents.getURL(); } catch { /* destroyed */ } }
@@ -1533,8 +1656,38 @@ app.whenReady().then(() => {
   }
   registerIpc();
   registerExtProtocol();
+  // Extension contexts (larp-ext:// origins) get Chrome's host-permission
+  // CORS treatment: extension backgrounds/popups fetch remote APIs that only
+  // answer their own origin, and without an injected preflight header the
+  // request dies before it leaves. Only requests that actually originate
+  // from larp-ext:// pages are touched.
+  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+    try {
+      const origin = (details.requestHeaders && details.requestHeaders.Origin) || '';
+      if (/^larp-ext:\/\//i.test(origin)) {
+        const headers = new Map((details.responseHeaders || []).map((h) => [String(h.name).toLowerCase(), h.value]));
+        headers.set('access-control-allow-origin', origin);
+        headers.set('access-control-allow-credentials', 'true');
+        if (String(details.method).toUpperCase() === 'OPTIONS') {
+          if (!headers.has('access-control-allow-methods')) headers.set('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS');
+          if (!headers.has('access-control-allow-headers')) headers.set('access-control-allow-headers', '*');
+          if (!headers.has('access-control-max-age')) headers.set('access-control-max-age', '600');
+        }
+        cb({ responseHeaders: [...headers].map(([name, value]) => ({ name, value })) });
+        return;
+      }
+    } catch { /* fall through to the untouched response */ }
+    cb({ responseHeaders: details.responseHeaders });
+  });
   createWindow();
   startAllBackgrounds();
+  // Dev-only probe (env flag, never set in packaged builds): opens Proton's
+  // popup and prints background status so the extension runtime can be
+  // verified headless from a shell.
+  if (process.env.LARP_TEST_POPUP) {
+    setTimeout(() => { void openExtUi('jplgfhpmjnbigmhklmmbgecoobifkmpa', 'popup').then((r) => console.error('POPUP-TEST ' + JSON.stringify(r))); }, 6000);
+    setTimeout(() => { const c = extContexts.get('jplgfhpmjnbigmhklmmbgecoobifkmpa'); console.error('BG-STATUS ' + (c ? c.status : 'none')); }, 8000);
+  }
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 let opsecCleared = false;

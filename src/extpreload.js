@@ -5,9 +5,17 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const { urlMatchesPattern } = require('./matchpat');
 
+// Sentinel from the main process = Chrome's classic no-receiver error.
+// Map it to a rejection so the sender sees lastError, while the handler
+// itself stays quiet (a thrown handler makes Electron log a crash line
+// for what is perfectly correct extension behaviour).
+const noReceiver = (r) => (r && r.__larpNoReceiver)
+  ? Promise.reject(new Error('Could not establish connection. Receiving end does not exist.'))
+  : r;
+
 contextBridge.exposeInMainWorld('__larpExt', {
   // messaging
-  sendMessage: (extId, msg) => ipcRenderer.invoke('ext-route-msg', { extId, msg }),
+  sendMessage: (extId, msg) => ipcRenderer.invoke('ext-route-msg', { extId, msg }).then(noReceiver),
   portOpen: (extId, pid, name) => ipcRenderer.invoke('ext-port-open', { extId, pid, name }),
   portPost: (pid, msg) => ipcRenderer.invoke('ext-port-post', { pid, msg }),
   portClose: (pid) => ipcRenderer.invoke('ext-port-close', { pid }),
@@ -19,7 +27,7 @@ contextBridge.exposeInMainWorld('__larpExt', {
   // tabs
   tabsQuery: () => ipcRenderer.invoke('ext-tabs-query'),
   tabsCreate: (url) => ipcRenderer.invoke('ext-tabs-create', url),
-  tabsSend: (tabId, extId, msg) => ipcRenderer.invoke('ext-tabs-send', { tabId, extId, msg }),
+  tabsSend: (tabId, extId, msg) => ipcRenderer.invoke('ext-tabs-send', { tabId, extId, msg }).then(noReceiver),
   tabsRemove: (tabId) => ipcRenderer.invoke('ext-tabs-remove', tabId),
   tabsUpdate: (tabId, url) => ipcRenderer.invoke('ext-tabs-update', { tabId, url }),
   matchUrl: (pattern, url) => urlMatchesPattern(pattern, url),
