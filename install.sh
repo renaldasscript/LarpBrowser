@@ -83,17 +83,32 @@ esac
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
 
+ICON_FILE="$HOME/.local/share/icons/hicolor/512x512/apps/larpbrowser.png"
+install_desktop_icon() {
+  # $1 = local source file (optional); falls back to downloading the repo icon.
+  mkdir -p "$(dirname "$ICON_FILE")"
+  if [ -n "${1:-}" ] && [ -f "$1" ]; then
+    cp "$1" "$ICON_FILE" 2>/dev/null || true
+  elif have curl; then
+    curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/assets/icon.png" -o "$ICON_FILE" 2>/dev/null || true
+  fi
+  # Refresh the icon cache so Mint/the dock pick up the real logo immediately.
+  if have gtk-update-icon-cache; then gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" 2>/dev/null || true; fi
+}
 make_desktop_entry() {
   local exec_line="$1"
+  local icon_line="larpbrowser"
+  [ -f "$ICON_FILE" ] && icon_line="$ICON_FILE"
   cat > "$HOME/.local/share/applications/larpbrowser.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=LarpBrowser
 Comment=LarpBrowser — lightweight customisable Chromium browser
 Exec=$exec_line
-Icon=larpbrowser
+Icon=$icon_line
 Terminal=false
 Categories=Network;WebBrowser;
+StartupWMClass=larpbrowser
 EOF
 }
 
@@ -123,6 +138,7 @@ if have curl; then
         DEST="$HOME/.local/bin/LarpBrowser.AppImage"
         if curl -fL --progress-bar -o "$DEST" "$URL"; then
           chmod +x "$DEST"
+          install_desktop_icon ""
           make_desktop_entry "$DEST"
           RELEASE_OK=1
         fi
@@ -155,6 +171,7 @@ if [ "$RELEASE_OK" -ne 1 ]; then
 cd "$SRC" && exec npx electron .
 EOF
   chmod +x "$HOME/.local/bin/larpbrowser"
+  install_desktop_icon "$SRC/assets/icon.png"
   make_desktop_entry "$HOME/.local/bin/larpbrowser"
 fi
 

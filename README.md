@@ -121,7 +121,7 @@ Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
 
 ## Updates
 
-On launch (and every 5 minutes / on window focus) LarpBrowser checks GitHub
+On launch (and every 2 minutes / on window focus) LarpBrowser checks GitHub
 Releases. The **pill at the top right** always shows the real state:
 `✓ Up to date` when current, or a pink `Old version — click to update` when a
 newer release exists. Clicking it (or **Update now** in the banner) downloads

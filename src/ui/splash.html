@@ -8,7 +8,8 @@
   html,body{margin:0;height:100%;color:#f4eef9;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;overflow:hidden;background:#070508}
   .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px}
   .logo-ring{width:238px;height:238px;display:grid;place-items:center}
-  img{width:184px;height:184px;object-fit:contain;background:#fff;border-radius:16px;padding:14px}
+  img{width:184px;height:184px;object-fit:contain;background:#fff;border-radius:16px;padding:14px;animation:logo-in .35s ease both}
+  @keyframes logo-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:scale(1)}}
   h1{margin:2px 0 0;font-size:26px;font-weight:750;letter-spacing:-.4px;color:#f4eef9}
   p{margin:0;color:#9a8bab;font-size:12px;letter-spacing:.6px;text-transform:uppercase}
   .bar{width:232px;height:5px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.4)}

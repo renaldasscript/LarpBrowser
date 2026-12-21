@@ -45,7 +45,7 @@ const el = {};
  'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output',
  'app-version-text','btn-check-updates','update-status',
  'tor-start-btn','load-error','load-error-text','load-error-retry','load-error-direct','load-error-dismiss',
- 'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh',
+ 'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh','wx-icon',
  'todo-form','todo-input','todo-list','nt-note','nt-quote','nt-quote-author',
  'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
  'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
@@ -193,6 +193,10 @@ function renderTabs() {
     return node;
   }));
 }
+function updateBrandLogo() {
+  const t = activeTab();
+  el.brandLogo.src = t && t.favicon ? t.favicon : logoUrl();
+}
 function activate(id) {
   const tab = getTab(id); if (!tab) return;
   state.activeId = id;
@@ -200,7 +204,7 @@ function activate(id) {
   const hasPage = Boolean(tab.webview);
   el.newtab.classList.toggle('hidden', hasPage);
   el.omnibox.value = hasPage ? safeUrl(tab.webview) || tab.url || '' : '';
-  updateNavState(); updateStar(); renderTabs();
+  updateNavState(); updateStar(); updateBrandLogo(); renderTabs();
   if (hasPage) { try { tab.webview.focus(); } catch { /* not ready */ } } else { el.ntSearch.focus(); }
 }
 function updateNavState() {
@@ -213,7 +217,6 @@ function updateNavState() {
 function updateStar() {
   const tab = activeTab(); const url = tab && tab.webview ? safeUrl(tab.webview) : '';
   const saved = Boolean(url) && state.bookmarks.some((b) => b.url === url);
-  el.bookmarkStar.textContent = saved ? '★' : '☆';
   el.bookmarkStar.classList.toggle('saved', saved);
 }
 function wireWebview(tab, webview) {
@@ -230,6 +233,7 @@ function wireWebview(tab, webview) {
     if (!list.length) return;
     tab.favicon = list[list.length - 1];
     renderTabs();
+    updateBrandLogo();
     const url = safeUrl(webview);
     const bm = state.bookmarks.find((b) => b.url === url);
     if (bm && bm.favicon !== tab.favicon) { bm.favicon = tab.favicon; void persistBookmarks(); }
@@ -370,8 +374,16 @@ function renderNewTabBookmarks() {
     if (b.favicon) {
       fav = document.createElement('img'); fav.className = 'nt-bm-fav-img'; fav.src = b.favicon; fav.alt = ''; fav.draggable = false;
     } else {
-      fav = document.createElement('span'); fav.className = 'nt-bm-fav';
-      fav.textContent = label.trim().charAt(0).toLowerCase();
+      let host = '';
+      try { host = new URL(b.url).hostname; } catch { host = ''; }
+      if (host) {
+        fav = document.createElement('img'); fav.className = 'nt-bm-fav-img';
+        fav.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
+        fav.alt = ''; fav.draggable = false;
+      } else {
+        fav = document.createElement('span'); fav.className = 'nt-bm-fav';
+        fav.textContent = label.trim().charAt(0).toLowerCase();
+      }
     }
     const name = document.createElement('span'); name.className = 'nt-bm-name'; name.textContent = label;
     const host = document.createElement('span'); host.className = 'nt-bm-host';
@@ -1052,6 +1064,40 @@ function focusDisplay() {
   const m = Math.floor(focusRemaining / 60); const s = focusRemaining % 60;
   el.focusTime.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+function weatherIconFor(desc) {
+  const d = String(desc || '').toLowerCase();
+  if (/thunder/.test(d)) return '⛈';
+  if (/snow|sleet|ice/.test(d)) return '❄';
+  if (/rain|drizzle|shower/.test(d)) return '☂';
+  if (/cloud|overcast/.test(d)) return '☁';
+  if (/sun|clear/.test(d)) return '☀';
+  if (/mist|fog|haze/.test(d)) return '≋';
+  return '☾';
+}
+function renderWeather(w) {
+  el.wxTemp.textContent = `${w.temp}°`;
+  el.wxDesc.textContent = `${w.desc}${w.area ? ` · ${w.area}` : ''}`;
+  if (el.wxIcon) el.wxIcon.textContent = w.icon || weatherIconFor(w.desc);
+}
+async function loadWeather(force) {
+  let cache = null;
+  try { cache = JSON.parse(localStorage.getItem('larp.weatherCache') || 'null'); } catch { cache = null; }
+  if (!force && cache && cache.temp && Date.now() - cache.at < 30 * 60 * 1000) { renderWeather(cache); return; }
+  try {
+    const res = await fetch('https://wttr.in/?format=j3');
+    if (!res.ok) throw new Error(`wttr.in ${res.status}`);
+    const data = await res.json();
+    const cur = data.current_condition[0];
+    const area = data.nearest_area && data.nearest_area[0] && data.nearest_area[0].areaName
+      ? data.nearest_area[0].areaName[0].value : '';
+    const item = { temp: cur.temp_C, desc: cur.weatherDesc[0].value, area, icon: weatherIconFor(cur.weatherDesc[0].value), at: Date.now() };
+    try { localStorage.setItem('larp.weatherCache', JSON.stringify(item)); } catch { /* ignore */ }
+    renderWeather(item);
+  } catch {
+    if (cache && cache.temp) renderWeather(cache);
+    else el.wxDesc.textContent = 'Weather unavailable — press Refresh';
+  }
+}
 function initDashboard() {
   tickClock();
   setInterval(tickClock, 15000);
@@ -1078,20 +1124,8 @@ function initDashboard() {
   el.railTodo.addEventListener('click', () => el.todoInput.focus());
   el.railVpn.addEventListener('click', openVpn);
   el.railSettings.addEventListener('click', () => toggleSettings(true));
-  el.wxRefresh.addEventListener('click', async () => {
-    el.wxDesc.textContent = 'Loading weather…';
-    try {
-      const res = await fetch('https://wttr.in/?format=j3');
-      const data = await res.json();
-      const cur = data.current_condition[0];
-      const area = data.nearest_area && data.nearest_area[0] && data.nearest_area[0].areaName
-        ? data.nearest_area[0].areaName[0].value : '';
-      el.wxTemp.textContent = `${cur.temp_C}°`;
-      el.wxDesc.textContent = `${cur.weatherDesc[0].value}${area ? ` · ${area}` : ''}`;
-    } catch {
-      el.wxDesc.textContent = 'Weather unavailable (offline, or wttr.in blocked by your route)';
-    }
-  });
+  el.wxRefresh.addEventListener('click', () => { el.wxDesc.textContent = 'Loading local weather…'; void loadWeather(true); });
+  void loadWeather(false);
   focusDisplay();
   el.focusToggle.addEventListener('click', () => {
     if (focusTimer) {
@@ -1154,9 +1188,9 @@ renderVaultUi();
 createTab();
 renderWgProfiles();
 checkForUpdates(false);
-setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 5 * 60 * 1000);
+setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 2 * 60 * 1000);
 window.addEventListener('focus', () => {
-  if (updateState !== 'downloading' && Date.now() - lastUpdateCheckAt > 5 * 60 * 1000) void checkForUpdates(false);
+  if (updateState !== 'downloading' && Date.now() - lastUpdateCheckAt > 2 * 60 * 1000) void checkForUpdates(false);
 });
 window.larp.setOpsec({
   opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,
