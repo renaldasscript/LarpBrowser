@@ -54,6 +54,7 @@ const el = {};
  'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status','vpn-install-help',
  'ext-btn','ext-url','ext-install-url-btn','ext-file','ext-list','ext-status',
  'ext-modal','ext-close','ext-open-from-settings',
+ 'store-bar','store-bar-text','store-install','store-dismiss',
  'proton-create','proton-signin','proton-get-config','proton-server-label','proton-file','proton-connect','proton-disconnect','proton-status','proton-account-line','proton-config-line',
  'set-bg-url','bg-apply-url','bg-file','set-bg-sound','set-bg-dim','bg-clear','bg-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
@@ -212,6 +213,7 @@ function activate(id) {
   el.omnibox.value = hasPage ? safeUrl(tab.webview) || tab.url || '' : '';
   updateNavState(); updateStar(); updateBrandLogo(); renderTabs();
   try { window.larp.extSetActiveTab(hasPage && tab.webview ? tab.webview.getWebContentsId() : 0); } catch { /* guest not attached yet */ }
+  updateStoreBar();
   if (hasPage) { try { tab.webview.focus(); } catch { /* not ready */ } } else { el.ntSearch.focus(); }
 }
 function updateNavState() {
@@ -245,8 +247,19 @@ function wireWebview(tab, webview) {
     const bm = state.bookmarks.find((b) => b.url === url);
     if (bm && bm.favicon !== tab.favicon) { bm.favicon = tab.favicon; void persistBookmarks(); }
   });
-  webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); });
-  webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); });
+  webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); updateStoreBar(); });
+  webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); updateStoreBar(); });
+  webview.addEventListener('ipc-message', (e) => {
+    if (e.channel !== 'larp-store-install') return;
+    const arg = e.args && e.args[0];
+    const id = typeof arg === 'string' ? arg : '';
+    if (!/^[a-p]{32}$/.test(id)) return;
+    let host = '';
+    try { host = new URL(webview.getURL()).host; } catch { /* not loaded */ }
+    if (host !== 'chromewebstore.google.com') return;
+    storePendingId = id;
+    updateStoreBar();
+  });
   webview.addEventListener('did-fail-load', (e) => {
     if (e.errorCode === -3) return;
     lastFailedUrl = e.validatedURL || tab.url || '';
@@ -259,6 +272,7 @@ function wireWebview(tab, webview) {
     const runPage = (code) => {
       try { const p = webview.executeJavaScript(code); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
     };
+    if (/chromewebstore\.google\.com\/detail\//i.test(safeUrl(webview))) runPage(STORE_HOOK);
     if (state.settings.opsecMode) {
       // Basic fingerprint hardening for OPSEC mode (hardware/driver signals vary).
       runPage(`(() => { try {
@@ -278,8 +292,7 @@ function createWebview(tab, url) {
   tab.webview = webview;
   wireWebview(tab, webview);
   return webview;
-}
-function openInTab(tab, url) {
+}function openInTab(tab, url) {
   tab.url = url;
   if (!tab.webview) createWebview(tab, url);
   else {
@@ -789,6 +802,45 @@ function openVpn() { renderVpnStatus(); renderWgProfiles(); el.vpnModal.classLis
 function closeVpn() { el.vpnModal.classList.add('hidden'); }
 function openExtModal() { void renderExtensions(); el.extModal.classList.remove('hidden'); if (el.extUrl) el.extUrl.focus(); }
 function closeExtModal() { el.extModal.classList.add('hidden'); }
+
+// Runs inside Chrome Web Store detail pages: turns the official
+// "Add to Chrome" button into a request to LarpBrowser (always confirmed
+// by the renderer bar — pages can never install silently).
+const STORE_HOOK = `(() => {
+  if (window.__larpStoreHook) return;
+  window.__larpStoreHook = true;
+  const idFromLoc = () => { const m = location.pathname.match(/\\/detail\\/(?:[^/]+\\/)?([a-p]{32})/i); return m ? m[1] : ''; };
+  document.addEventListener('click', (ev) => {
+    try {
+      const t = ev.target && ev.target.closest ? ev.target.closest('button, a, [role="button"]') : null;
+      if (!t) return;
+      const txt = ((t.textContent || '') + ' ' + (t.getAttribute('aria-label') || '')).trim();
+      if (!/add to chrome|install/i.test(txt)) return;
+      const id = idFromLoc();
+      if (!id) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (window.__larpExt && window.__larpExt.sendToHost) window.__larpExt.sendToHost('larp-store-install', id);
+    } catch (e) { /* page quirks */ }
+  }, true);
+})();`;
+let storePendingId = '';
+function storeIdFromUrl(u) {
+  const m = String(u || '').match(/chromewebstore\.google\.com\/detail\/(?:[^/]+\/)?([a-p]{32})/i);
+  return m ? m[1] : '';
+}
+function updateStoreBar() {
+  if (!el.storeBar) return;
+  const tab = activeTab();
+  let u = '';
+  try { u = tab && tab.webview ? safeUrl(tab.webview) : ''; } catch { /* no guest */ }
+  const onStore = /chromewebstore\.google\.com\/detail\//i.test(u);
+  const id = onStore ? (storeIdFromUrl(u) || storePendingId) : '';
+  if (!id) { storePendingId = ''; el.storeBar.classList.add('hidden'); return; }
+  storePendingId = id;
+  el.storeBarText.textContent = `Chrome Web Store — install ${id.slice(0, 12)}… into LarpBrowser?`;
+  el.storeBar.classList.remove('hidden');
+}
 
 function loadWgProfiles() { return loadJSON('larp.wgProfiles', []); }
 function saveWgProfiles(list) { localStorage.setItem('larp.wgProfiles', JSON.stringify(list)); }
@@ -1551,6 +1603,26 @@ renderWgProfiles();
 renderVpnProviders();
 void renderExtensions();
 refreshProtonPanel();
+el.storeInstall.addEventListener('click', async () => {
+  const id = storePendingId;
+  if (!/^[a-p]{32}$/.test(id)) return;
+  el.storeInstall.disabled = true;
+  el.storeBarText.textContent = `Downloading ${id} from the Chrome Web Store…`;
+  const r = await window.larp.extInstallStore(id);
+  el.storeInstall.disabled = false;
+  if (r && r.ok) {
+    showToast(r.output || 'Extension installed');
+    void renderExtensions();
+    el.storeBar.classList.add('hidden');
+    storePendingId = '';
+  } else {
+    const msg = (r && r.output) || 'Install failed';
+    el.storeBarText.textContent = msg;
+    showToast(msg, true);
+  }
+});
+el.storeDismiss.addEventListener('click', () => { el.storeBar.classList.add('hidden'); storePendingId = ''; });
+window.larp.onExtInstalled(() => { void renderExtensions(); });
 
 // ---------- extension <-> tab plumbing ----------
 function tabByWcId(wcId) {

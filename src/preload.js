@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.6.0';
+let version = '1.7.0';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -30,6 +30,8 @@ contextBridge.exposeInMainWorld('larp', {
   extRemove: (id) => ipcRenderer.invoke('ext-remove', id),
   extInstallUrl: (url) => ipcRenderer.invoke('ext-install-url', url),
   extInstallFile: (payload) => ipcRenderer.invoke('ext-install-file', payload),
+  extInstallStore: (id) => ipcRenderer.invoke('ext-install-store', id),
+  onExtInstalled: on('ext-installed'),
   extOpenPopup: (id) => ipcRenderer.invoke('ext-open-popup', id),
   extOpenOptions: (id) => ipcRenderer.invoke('ext-open-options', id),
   extActionClick: (id) => ipcRenderer.invoke('ext-action-click', id),

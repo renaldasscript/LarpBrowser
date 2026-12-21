@@ -33,4 +33,7 @@ contextBridge.exposeInMainWorld('__larpExt', {
   openOptions: (extId) => ipcRenderer.invoke('ext-open-options', extId),
   // notifications -> renderer toast
   notify: (extId, opts) => ipcRenderer.invoke('ext-notify', { extId, opts }),
+  // webview pages -> renderer (used by the Web Store "Add to Chrome" hook;
+  // the renderer treats every payload as untrusted and always confirms)
+  sendToHost: (channel, payload) => { try { ipcRenderer.sendToHost(String(channel), payload); } catch { /* not a webview */ } },
 });

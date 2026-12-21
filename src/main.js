@@ -814,6 +814,52 @@ async function openExtUi(extId, kind) {
   return { ok: true, output: '' };
 }
 
+function extensionsRoot() {
+  return path.join(app.getPath('userData'), 'extensions');
+}
+// Shared install core: buffer (crx or zip) -> files -> config -> background -> notify.
+async function finishExtensionInstall(buffer, opts) {
+  const id = opts.id || '';
+  const dir = opts.dir || path.join(extensionsRoot(), id || `${sanitizeExtName(opts.fallbackName || 'extension')}-${Date.now().toString(36)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const isCrx = buffer.length >= 4 && buffer.toString('ascii', 0, 4) === 'Cr24';
+  if (isCrx) await unzipCrxBuffer(buffer, dir);
+  else await unzipBuffer(buffer, dir);
+  const manifest = storeExtensionManifest(dir);
+  const finalId = id || sanitizeExtName(opts.fallbackName || 'extension');
+  const cfg = readConfig();
+  const prev = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  const old = prev.find((x) => x && (x.id === finalId || x.dir === dir));
+  const list = prev.filter((x) => !x || (x.id !== finalId && x.dir !== dir));
+  // Spread the old entry so installedSeen survives -> version changes fire onInstalled 'update'.
+  list.push({ ...(old || {}), id: finalId, name: manifest.name || finalId, version: manifest.version || '', dir, enabled: true });
+  writeConfig({ extensions: list });
+  void startBackground({ id: finalId, dir, version: manifest.version || '' });
+  const output = `Installed ${manifest.name || finalId} (${manifest.version || ''}). Background started; reload any open tab to activate content scripts.`;
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('ext-notify', { title: 'Extension installed', message: `${manifest.name || finalId} ${manifest.version || ''}`.trim() });
+    win.webContents.send('ext-installed');
+  }
+  return { ok: true, output, name: manifest.name || finalId, version: manifest.version || '' };
+}
+// Chrome Web Store id -> official crx -> install.
+async function installCrxById(extId) {
+  const clean = String(extId || '').trim().toLowerCase();
+  if (!/^[a-p]{32}$/.test(clean)) return { ok: false, output: 'Not a valid Chrome extension id.' };
+  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=49.0&acceptformat=crx3&x=id%3D${clean}%26installsource%3Dondemand%26uc`;
+  const dir = path.join(extensionsRoot(), clean);
+  fs.mkdirSync(dir, { recursive: true });
+  const crxPath = path.join(dir, `${clean}.crx`);
+  try {
+    await downloadFile(crxUrl, crxPath, () => {});
+    const buffer = fs.readFileSync(crxPath);
+    try { fs.unlinkSync(crxPath); } catch { /* keep dir tidy */ }
+    return await finishExtensionInstall(buffer, { id: clean, dir });
+  } catch (err) {
+    return { ok: false, output: `Chrome Web Store download failed: ${(err && err.message) || err}` };
+  }
+}
+
 async function extInjectForUrl(url) {
   const cfg = readConfig();
   const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
@@ -1313,44 +1359,29 @@ function registerIpc() {
     const raw = String(url || '').trim();
     if (!raw) return { ok: false, output: 'Paste a .crx URL first.' };
     const m = raw.match(/chromewebstore\.google\.com\/detail\/(?:[^/]+\/)?([a-p]{32})/i) || raw.match(/\/detail\/([a-p]{32})/i);
-    const crxUrl = m
-      ? `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=49.0&acceptformat=crx3&x=id%3D${m[1]}%26installsource%3Dondemand%26uc`
-      : raw;
-    const id = m ? m[1] : `url-${Date.now().toString(36)}`;
-    const dir = path.join(app.getPath('userData'), 'extensions', id);
+    if (m) return await installCrxById(m[1]);
+    const id = `url-${Date.now().toString(36)}`;
+    const dir = path.join(extensionsRoot(), id);
     fs.mkdirSync(dir, { recursive: true });
     const crxPath = path.join(dir, `${id}.crx`);
-    await downloadFile(crxUrl, crxPath, () => {});
-    const buffer = fs.readFileSync(crxPath);
-    await unzipCrxBuffer(buffer, dir);
-    const manifest = storeExtensionManifest(dir);
-    const cfg = readConfig();
-    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.id !== id);
-    list.push({ id, name: manifest.name || id, version: manifest.version || '', dir, enabled: true });
-    writeConfig({ extensions: list });
-    void startBackground({ id, dir, version: manifest.version || '' });
-    return { ok: true, output: `Installed ${manifest.name || id} (${manifest.version || ''}). Background started; reload any open tab to activate content scripts.` };
+    try {
+      await downloadFile(raw, crxPath, () => {});
+      const buffer = fs.readFileSync(crxPath);
+      try { fs.unlinkSync(crxPath); } catch { /* keep dir tidy */ }
+      return await finishExtensionInstall(buffer, { id, dir });
+    } catch (err) {
+      return { ok: false, output: `Download failed: ${(err && err.message) || err}` };
+    }
   });
+  ipcMain.handle('ext-install-store', async (e, extId) => installCrxById(extId));
   ipcMain.handle('ext-install-file', async (e, payload) => {
     const name = sanitizeExtName(payload && payload.name ? payload.name : 'extension');
     const b64 = payload && typeof payload.data === 'string' ? payload.data : '';
     if (!b64) return { ok: false, output: 'No file data received.' };
     let buffer;
     try { buffer = Buffer.from(b64, 'base64'); } catch { return { ok: false, output: 'Could not decode the file.' }; }
-    let id = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
-    const dir = path.join(app.getPath('userData'), 'extensions', `${id || 'ext'}-${Date.now().toString(36)}`);
-    fs.mkdirSync(dir, { recursive: true });
-    const isCrx = buffer.length >= 4 && buffer.toString('ascii', 0, 4) === 'Cr24';
-    if (isCrx) await unzipCrxBuffer(buffer, dir);
-    else await unzipBuffer(buffer, dir);
-    const manifest = storeExtensionManifest(dir);
-    const cfg = readConfig();
-    const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter((x) => !x || x.dir !== dir);
-    const finalId = manifest.key ? id || name : (id || name);
-    list.push({ id: finalId, name: manifest.name || name, version: manifest.version || '', dir, enabled: true });
-    writeConfig({ extensions: list });
-    void startBackground({ id: finalId, dir, version: manifest.version || '' });
-    return { ok: true, output: `Installed ${manifest.name || name} (${manifest.version || ''}). Background started; reload any open tab to activate content scripts.` };
+    const id = name.replace(/[^a-z0-9]/gi, '').toLowerCase();
+    return await finishExtensionInstall(buffer, { fallbackName: id || name });
   });
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
@@ -1412,6 +1443,32 @@ app.on('web-contents-created', (event, contents) => {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   setupSession();
+  // Any .crx that reaches the browser (store button, direct link) installs
+  // through the normal pipeline instead of landing in Downloads.
+  session.defaultSession.on('will-download', (event, item) => {
+    const url = String(item.getURL() || '');
+    const fname = String(item.getFilename() || '');
+    const isCrx = /\.crx($|\?)/i.test(fname) || /\.crx($|\?)/i.test(url) || /update2\/crx|service\/crx2|\/crx\?/i.test(url);
+    if (!isCrx) return;
+    const tmp = path.join(app.getPath('temp'), `larp-dl-${Date.now().toString(36)}.crx`);
+    item.setSavePath(tmp);
+    item.once('done', (ev, state) => {
+      void (async () => {
+        try {
+          if (state !== 'completed') return;
+          const buf = fs.readFileSync(tmp);
+          const idm = url.match(/id%3D([a-p]{32})/i) || url.match(/[?&]id=([a-p]{32})/i);
+          await finishExtensionInstall(buf, { id: idm ? idm[1] : '', fallbackName: fname.replace(/\.crx$/i, '') || 'extension' });
+        } catch (err) {
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('ext-notify', { title: 'Extension download failed', message: String((err && err.message) || err) });
+          }
+        } finally {
+          try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+        }
+      })();
+    });
+  });
   const config = readConfig();
   blockerEnabled = config.blockTrackers !== false;
   webrtcGuard = config.webrtcGuard !== false;

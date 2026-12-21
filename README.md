@@ -106,8 +106,15 @@ your Proton WireGuard config directly instead. Tor mode needs no account.
 
 Click the **Extensions** pill in the toolbar (right next to the VPN pill):
 
-- Paste a **Chrome Web Store page link** (it fetches the official `.crx`) or a
-  direct `.crx` URL, or pick a local **`.crx` / unzipped-extension `.zip`** file.
+- **Install straight from the Chrome Web Store:** browse
+  `chromewebstore.google.com` like normal, open any extension's page, and click
+  the official **Add to Chrome** button — LarpBrowser catches it and shows an
+  install bar (confirm → downloads the official `.crx` → installs). Visiting a
+  detail page also shows the bar on its own. Any `.crx` download that reaches
+  the browser is intercepted and installed instead of landing in Downloads.
+  (Pages can never install silently — the confirm bar is always required.)
+- Or paste a **Web Store page link** / direct `.crx` URL in the panel, or pick
+  a local **`.crx` / unzipped-extension `.zip`** file.
 - Installed extensions live in your profile's `extensions/` folder and load on
   every launch; **Remove** deletes their files, storage and background.
 

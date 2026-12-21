@@ -270,7 +270,7 @@
 <div id="ext-modal" class="modal hidden">
   <div class="modal-card wide">
     <div class="panel-head"><h2>Extensions</h2><button id="ext-close" class="iconbtn">×</button></div>
-    <p class="fineprint">Install Chrome extensions from a Web Store page link, a direct <code>.crx</code> URL, or a local <code>.crx</code> / <code>.zip</code> file. Content scripts run on matching sites (reload a tab after installing), backgrounds run headless, popups and options pages open as real windows, and <code>chrome.storage</code> is shared on disk across every context of an extension.</p>
+    <p class="fineprint">Install straight from the Chrome Web Store: open any extension's store page and click <strong>Add to Chrome</strong> (or use the install bar that appears) — confirm, and it installs. Or paste a Web Store link / direct <code>.crx</code> URL, or pick a local <code>.crx</code> / <code>.zip</code> file. Content scripts run on matching sites (reload a tab after installing), backgrounds run headless, popups and options pages open as real windows, and <code>chrome.storage</code> is shared on disk across every context of an extension.</p>
     <label class="lbl">Web Store page or .crx URL<input id="ext-url" class="field" type="text" placeholder="https://chromewebstore.google.com/detail/... or https://example.com/ext.crx"/></label>
     <div class="btn-row">
       <button id="ext-install-url-btn" class="btn primary">Install from URL</button>
@@ -393,9 +393,15 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.6.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.7.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
+
+<div id="store-bar" class="hidden">
+  <span id="store-bar-text">Chrome Web Store extension</span>
+  <button id="store-install" class="btn primary">Install</button>
+  <button id="store-dismiss" class="btn">Not now</button>
+</div>
 
 <div id="load-error" class="hidden">
   <div class="load-error-card">
