@@ -113,6 +113,8 @@ Click the **Extensions** pill in the toolbar (right next to the VPN pill):
   detail page also shows the bar on its own. Any `.crx` download that reaches
   the browser is intercepted and installed instead of landing in Downloads.
   (Pages can never install silently — the confirm bar is always required.)
+  If Google replies *unavailable*, the extension was removed from the store
+  or isn't offered in your region — the error says so plainly.
 - Or paste a **Web Store page link** / direct `.crx` URL in the panel, or pick
   a local **`.crx` / unzipped-extension `.zip`** file.
 - Installed extensions live in your profile's `extensions/` folder and load on

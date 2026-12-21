@@ -185,11 +185,11 @@ function httpsGetJson(url) {
     req.setTimeout(30000, () => req.destroy(new Error('Request timed out')));
   });
 }
-function downloadFile(url, dest, onProgress) {
+function downloadFile(url, dest, onProgress, headers) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'LarpBrowser' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'LarpBrowser', ...(headers || {}) } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume(); resolve(downloadFile(res.headers.location, dest, onProgress)); return;
+        res.resume(); resolve(downloadFile(res.headers.location, dest, onProgress, headers)); return;
       }
       if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode} downloading update`)); return; }
       const total = Number(res.headers['content-length']) || 0;
@@ -865,21 +865,37 @@ async function finishExtensionInstall(buffer, opts) {
   }
   return { ok: true, output, name: manifest.name || finalId, version: manifest.version || '' };
 }
-// Chrome Web Store id -> official crx -> install.
+// Chrome Web Store id -> official crx -> install. update2 wants current-engine
+// params: the old prodversion=49 recipe now gets a flat 204 from Google
+// (verified live), while the modern param set returns real Cr24 buffers.
 async function installCrxById(extId) {
   const clean = String(extId || '').trim().toLowerCase();
   if (!/^[a-p]{32}$/.test(clean)) return { ok: false, output: 'Not a valid Chrome extension id.' };
-  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=49.0&acceptformat=crx3&x=id%3D${clean}%26installsource%3Dondemand%26uc`;
+  const chromeVer = process.versions.chrome || '131.0.0.0';
+  const os = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'mac' : 'linux';
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'ia32' ? 'x86' : 'x64';
+  const arch64 = arch === 'x64' ? 'x86_64' : arch;
+  const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&os=${os}&arch=${arch}&os_arch=${arch64}&nacl_arch=${arch64}&prod=chromecrx&prodchannel=&prodversion=${chromeVer}&lang=en-US&acceptformat=crx3,crx2&x=id%3D${clean}%26installsource%3Dondemand%26uc`;
+  const osToken = process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7'
+    : process.platform === 'linux' ? 'X11; Linux x86_64' : 'Windows NT 10.0; Win64; x64';
+  const ua = `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
   const dir = path.join(extensionsRoot(), clean);
   fs.mkdirSync(dir, { recursive: true });
   const crxPath = path.join(dir, `${clean}.crx`);
   try {
-    await downloadFile(crxUrl, crxPath, () => {});
+    await downloadFile(crxUrl, crxPath, () => {}, { 'User-Agent': ua });
     const buffer = fs.readFileSync(crxPath);
     try { fs.unlinkSync(crxPath); } catch { /* keep dir tidy */ }
+    if (buffer.length < 4 || buffer.toString('ascii', 0, 4) !== 'Cr24') {
+      return { ok: false, output: 'Google did not return a valid .crx for this extension id.' };
+    }
     return await finishExtensionInstall(buffer, { id: clean, dir });
   } catch (err) {
-    return { ok: false, output: `Chrome Web Store download failed: ${(err && err.message) || err}` };
+    const msg = String((err && err.message) || err);
+    if (/HTTP 204/.test(msg)) {
+      return { ok: false, output: 'Chrome Web Store says this extension is unavailable — it was removed from the store or is not offered in your region.' };
+    }
+    return { ok: false, output: `Chrome Web Store download failed: ${msg}` };
   }
 }
 
