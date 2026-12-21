@@ -206,7 +206,7 @@
     <label class="row"><span>Strip Referer &amp; forwarded-IP headers</span><input id="opsec-strip-referer" type="checkbox"/></label>
     <label class="row"><span>Clear all browsing data on quit</span><input id="opsec-clear-quit" type="checkbox"/></label>
 
-    <h3 class="modal-h">Proton VPN — step by step (works in this panel)</h3>
+    <h3 class="modal-h">How Proton connects in LarpBrowser</h3>
     <ol class="fineprint vpn-steps">
       <li>Press <strong>Create account</strong> below (or Sign in if you already have Proton) — it opens in a tab on Proton's own site.</li>
       <li>Finish signup/sign-in <em>there</em> (your password never touches LarpBrowser).</li>
@@ -228,22 +228,26 @@
     <button id="vpn-account-save" class="btn">Save account label</button>
     <p class="fineprint" id="vpn-account-status">No VPN account label saved yet.</p>
 
-    <h3 class="modal-h">Proton VPN extension</h3>
+    <h3 class="modal-h">Proton VPN — built in</h3>
     <p class="fineprint">
-      Proton's Chrome Web Store extension (`jplgfhpmjnbigmhklmmbgecoobifkmpa`) can be installed through
-      Settings → Chrome extensions. It only <strong>controls the Proton VPN app on your computer</strong> —
-      it needs a paid Proton account + the Proton app installed, and Electron has no MV3 service-worker
-      runtime, so it can't tunnel traffic itself. LarpBrowser connects for real via your imported
-      WireGuard config below — that's the working path.
+      Proton VPN is built into LarpBrowser as a WireGuard tunnel: create/sign in to Proton on their site, save your Proton account label, download a Proton WireGuard config, save it below, then connect here. (Proton's Chrome extension only controls their desktop app — it can't tunnel by itself — so LarpBrowser does the connecting directly.)
     </p>
-    <div class="btn-row">
-      <button id="proton-ext-install" class="btn primary">Install Proton extension</button>
-      <button id="proton-ext-open" class="btn">Open its Web Store page</button>
+    <div class="vpn-status-card">
+      <div><span class="vpn-status-label">Proton account</span><strong id="proton-account-line">Not saved yet</strong></div>
+      <div><span class="vpn-status-label">Saved config</span><strong id="proton-config-line">None imported yet</strong></div>
     </div>
-    <p class="fineprint" id="proton-ext-status">Extension not installed via LarpBrowser yet.</p>
     <div class="btn-row">
-      <button id="proton-connect-saved" class="btn">Connect with my saved Proton config</button>
+      <button id="proton-create" class="btn primary">Create Proton account</button>
+      <button id="proton-signin" class="btn">Sign in to Proton</button>
+      <button id="proton-get-config" class="btn">Get WireGuard config</button>
     </div>
+    <label class="lbl">Proton server to save (label)<input id="proton-server-label" class="field" type="text" placeholder="e.g. Netherlands #12, US Free, UK London"/></label>
+    <label class="btn filebtn">Import Proton .conf<input id="proton-file" type="file" accept=".conf,.txt,text/plain"hidden/></label>
+    <div class="btn-row">
+      <button id="proton-connect" class="btn primary">Connect to Proton</button>
+      <button id="proton-disconnect" class="btn danger">Disconnect Proton</button>
+    </div>
+    <p class="fineprint" id="proton-status">Not connected. Import a Proton WireGuard config (saved below as a WireGuard profile) and press Connect — approve the system prompt.</p>
 
     <h3 class="modal-h">WireGuard profiles (your configs, your machine)</h3>
     <label class="lbl">Profile name<input id="wg-name" class="field" type="text" placeholder="e.g. mullvad-uk"/></label>
@@ -377,7 +381,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.5.2 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.5.3 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

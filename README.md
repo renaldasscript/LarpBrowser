@@ -88,19 +88,19 @@ Settings (gear button, or `Ctrl+,`) — every change applies live and persists:
 - Encrypted bookmark vault: AES-256-GCM, PBKDF2-SHA256 (250k rounds).
 - One-click clear of cookies/cache/site data.
 
-## Proton VPN
+## Proton VPN (built in)
 
-Proton's Chrome extension (`jplgfhpmjnbigmhklmmbgecoobifkmpa`) can be installed
-via **Settings → Chrome extensions** (or the VPN Center's Proton section), but
-be clear about what it is: it only *controls the Proton VPN app* on your
-machine — it needs a paid Proton account + the Proton desktop app, and its
-MV3 service worker/background can't run in Electron anyway. It does not tunnel
-traffic by itself in any browser.
-
-The working path in LarpBrowser: VPN Center → create/sign in to Proton on
-their site → download a WireGuard `.conf` → import it in the VPN Center →
-**Connect with my saved Proton config** (WireGuard tunnel, UAC/pkexec prompt).
-Tor mode needs no account at all.
+Proton VPN is built into the VPN Center as a real WireGuard tunnel:
+**Create Proton account / Sign in** (opens Proton's official site — your
+password never enters LarpBrowser; an optional account label can be saved),
+**Get WireGuard config** (Proton dashboard downloads), then **Import Proton
+.conf** here (optionally label the server), and **Connect to Proton** /
+**Disconnect Proton** right in the panel. The toolbar pill shows `VPN` while
+connected. WireGuard itself must be installed on the machine (the panel's
+install-help button prints the exact command). Proton's Chrome extension
+(`jplgfhpmjnbigmhklmmbgecoobifkmpa`) only remote-controls their desktop app
+and can't run its MV3 service worker in Electron, so LarpBrowser tunnels via
+your Proton WireGuard config directly instead. Tor mode needs no account.
 
 ## Chrome extensions
 
