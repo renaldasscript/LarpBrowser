@@ -383,6 +383,50 @@ body.page-fullscreen #chrome{display:none}
 .load-error-card h3{margin:0 0 8px;font-size:17px}
 #load-error-text{margin:0 0 6px;word-break:break-word;font-size:12.5px;color:var(--text-dim);font-family:ui-monospace,Consolas,monospace}
 
+/* ---------- v1.2.2: bigger top-right buttons, flatter/human design ---------- */
+body{background:var(--bg)}
+#chrome{background:var(--bg-chrome);box-shadow:none}
+.winbtn{width:46px;height:34px;font-size:15px;border-radius:6px}
+.winbtn.danger:hover{box-shadow:none}
+#tab-new{width:34px;height:34px;font-size:20px;border-radius:8px;margin-bottom:5px}
+#btn-settings{width:38px;height:38px;font-size:18px}
+.iconbtn{width:36px;height:36px;font-size:17px}
+.avatar{width:38px;height:38px;background:var(--accent);box-shadow:none;border-color:transparent;font-size:13px}
+.avatar:hover{filter:brightness(1.1);transform:none}
+.vpn-pill{height:36px;padding:0 15px;font-size:12.5px}
+.vpn-pill.protected .vpn-dot{box-shadow:none}
+#bookmark-star{width:32px;height:32px;font-size:17px}
+.tab{border-radius:10px}
+.tab.active{background:var(--bg-elev);box-shadow:none;border-color:var(--border)}
+.tab.active::before{filter:none}
+.tab-favicon{border-radius:5px;background:rgba(255,255,255,.08);border-color:transparent}
+.tab-favicon-img{width:16px;height:16px;border-radius:4px;object-fit:contain;flex:none}
+.nt-bm-fav-img{width:18px;height:18px;border-radius:4px;object-fit:contain;flex:none}
+.tab-close{width:22px;height:22px;font-size:15px}
+.brand{letter-spacing:.6px;font-size:12px}
+.brand img{box-shadow:none}
+.shield{filter:none}
+#omnibox-wrap:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent)}
+#newtab{background:linear-gradient(180deg,#07060f 0%,#05070d 55%,#030408 100%)}
+.nt-logo-img{box-shadow:none;animation:none}
+#nt-search{box-shadow:none}
+#nt-search:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.dash-card{backdrop-filter:none;background:#0d1119;border-color:#222839;border-radius:12px;box-shadow:none}
+.nt-rail{backdrop-filter:none;background:#0d1119;border-color:#222839}
+.nt-tile{box-shadow:none}
+.nt-tile:hover{box-shadow:none;transform:none}
+.wx-icon{text-shadow:none}
+.nt-moon{filter:none;opacity:.75}
+#settings{background:var(--bg-elev)}
+.setting{box-shadow:none;border-radius:10px;background:rgba(255,255,255,.02)}
+.setting h3::before,.modal-h::before{content:''}
+.btn.primary{background:var(--accent);box-shadow:none}
+.btn.primary:hover{background:var(--accent);filter:brightness(1.07)}
+.btn:hover:not(:disabled){transform:none}
+.modal-card{animation:none}
+.splash-preview img{filter:none}
+.quote-mark{color:var(--text-dim)}
+
 /* ---------- VPN pill / modal ---------- */
 .vpn-pill{
   flex:none;display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;

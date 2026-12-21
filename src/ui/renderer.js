@@ -169,9 +169,18 @@ function renderTabs() {
   el.tabstrip.replaceChildren(...state.tabs.map((tab) => {
     const node = document.createElement('div');
     node.className = 'tab' + (tab.id === state.activeId ? ' active' : '') + (tab.loading ? ' loading' : '');
-    const favicon = document.createElement('span');
-    favicon.className = 'tab-favicon';
-    favicon.textContent = tabLabel(tab).trim().charAt(0).toLowerCase();
+    let favicon;
+    if (tab.favicon) {
+      favicon = document.createElement('img');
+      favicon.className = 'tab-favicon-img';
+      favicon.src = tab.favicon;
+      favicon.alt = '';
+      favicon.draggable = false;
+    } else {
+      favicon = document.createElement('span');
+      favicon.className = 'tab-favicon';
+      favicon.textContent = tabLabel(tab).trim().charAt(0).toLowerCase();
+    }
     const title = document.createElement('span');
     title.className = 'tab-title'; title.textContent = tabLabel(tab);
     const close = document.createElement('button');
@@ -215,6 +224,15 @@ function wireWebview(tab, webview) {
   webview.addEventListener('did-start-loading', () => { tab.loading = true; if (tab.id === state.activeId) hideLoadError(); renderTabs(); });
   webview.addEventListener('did-stop-loading', () => { tab.loading = false; renderTabs(); sync(); });
   webview.addEventListener('page-title-updated', (e) => { tab.title = e.title || tab.title; renderTabs(); });
+  webview.addEventListener('page-favicon-updated', (e) => {
+    const list = (e.favicons || []).filter((u) => /^(https?|data):/i.test(u));
+    if (!list.length) return;
+    tab.favicon = list[list.length - 1];
+    renderTabs();
+    const url = safeUrl(webview);
+    const bm = state.bookmarks.find((b) => b.url === url);
+    if (bm && bm.favicon !== tab.favicon) { bm.favicon = tab.favicon; void persistBookmarks(); }
+  });
   webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); });
   webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); });
   webview.addEventListener('did-fail-load', (e) => {
@@ -259,7 +277,7 @@ function openInTab(tab, url) {
   activate(tab.id);
 }
 function createTab(url) {
-  const tab = { id: crypto.randomUUID(), title: 'New tab', url: '', loading: false, webview: null };
+  const tab = { id: crypto.randomUUID(), title: 'New tab', url: '', loading: false, webview: null, favicon: '' };
   state.tabs.push(tab);
   if (url) openInTab(tab, url); else activate(tab.id);
   renderTabs();
@@ -323,7 +341,7 @@ function toggleBookmark() {
   else {
     let title = tab.title;
     if (!title || title === 'New tab') { try { title = new URL(url).hostname; } catch { title = url; } }
-    state.bookmarks.push({ url, title });
+    state.bookmarks.push({ url, title, favicon: tab.favicon || '' });
   }
   void persistBookmarks(); updateStar(); renderBookmarkBar(); renderNewTabBookmarks();
   showToast(removed ? 'Bookmark removed' : 'Bookmarked');
@@ -346,9 +364,14 @@ function renderNewTabBookmarks() {
   el.ntBookmarks.replaceChildren(...state.bookmarks.slice(0, 8).map((b) => {
     const row = document.createElement('div'); row.className = 'nt-bm-row';
     const main = document.createElement('button'); main.className = 'nt-bm-main'; main.title = b.url;
-    const fav = document.createElement('span'); fav.className = 'nt-bm-fav';
     const label = b.title || b.url;
-    fav.textContent = label.trim().charAt(0).toLowerCase();
+    let fav;
+    if (b.favicon) {
+      fav = document.createElement('img'); fav.className = 'nt-bm-fav-img'; fav.src = b.favicon; fav.alt = ''; fav.draggable = false;
+    } else {
+      fav = document.createElement('span'); fav.className = 'nt-bm-fav';
+      fav.textContent = label.trim().charAt(0).toLowerCase();
+    }
     const name = document.createElement('span'); name.className = 'nt-bm-name'; name.textContent = label;
     const host = document.createElement('span'); host.className = 'nt-bm-host';
     try { host.textContent = new URL(b.url).hostname.replace(/^www\./, ''); } catch { host.textContent = ''; }
@@ -729,7 +752,7 @@ async function checkForUpdates(manual, isRetry) {
     try { dismissed = localStorage.getItem('larp.updateDismissedVersion') || ''; } catch { /* ignore */ }
     pendingUpdate = { tag, url: rel.html_url };
     if (manual || dismissed !== tag) {
-      el.updateText.textContent = `🎉 LarpBrowser ${tag} is available (you have ${window.larp.version}).`;
+      el.updateText.textContent = `Update available: LarpBrowser ${tag} (you have ${window.larp.version}).`;
       el.updateBanner.classList.remove('hidden');
     }
     if (manual) el.updateStatus.textContent = `Update available: ${tag} — use the banner at the top of the browser.`;
