@@ -228,6 +228,23 @@
     <button id="vpn-account-save" class="btn">Save account label</button>
     <p class="fineprint" id="vpn-account-status">No VPN account label saved yet.</p>
 
+    <h3 class="modal-h">Proton VPN extension</h3>
+    <p class="fineprint">
+      Proton's Chrome Web Store extension (`jplgfhpmjnbigmhklmmbgecoobifkmpa`) can be installed through
+      Settings → Chrome extensions. It only <strong>controls the Proton VPN app on your computer</strong> —
+      it needs a paid Proton account + the Proton app installed, and Electron has no MV3 service-worker
+      runtime, so it can't tunnel traffic itself. LarpBrowser connects for real via your imported
+      WireGuard config below — that's the working path.
+    </p>
+    <div class="btn-row">
+      <button id="proton-ext-install" class="btn primary">Install Proton extension</button>
+      <button id="proton-ext-open" class="btn">Open its Web Store page</button>
+    </div>
+    <p class="fineprint" id="proton-ext-status">Extension not installed via LarpBrowser yet.</p>
+    <div class="btn-row">
+      <button id="proton-connect-saved" class="btn">Connect with my saved Proton config</button>
+    </div>
+
     <h3 class="modal-h">WireGuard profiles (your configs, your machine)</h3>
     <label class="lbl">Profile name<input id="wg-name" class="field" type="text" placeholder="e.g. mullvad-uk"/></label>
     <label class="lbl">WireGuard config (.conf)<textarea id="wg-config" class="code" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;PublicKey = ..."></textarea></label>
@@ -360,7 +377,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.5.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.5.1 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

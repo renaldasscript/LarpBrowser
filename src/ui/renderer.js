@@ -53,6 +53,7 @@ const el = {};
  'update-pill','update-pill-label',
  'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status','vpn-install-help',
  'ext-btn','ext-url','ext-install-url-btn','ext-file','ext-list','ext-status',
+ 'proton-ext-install','proton-ext-open','proton-ext-status','proton-connect-saved',
  'set-bg-url','bg-apply-url','bg-file','set-bg-sound','set-bg-dim','bg-clear','bg-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
@@ -952,6 +953,49 @@ el.extFile.addEventListener('change', async () => {
   await renderExtensions();
 });
 el.extBtn.addEventListener('click', () => toggleSettings(true));
+const PROTON_EXT_ID = 'jplgfhpmjnbigmhklmmbgecoobifkmpa';
+const PROTON_EXT_URL = `https://chromewebstore.google.com/detail/proton-vpn-fast-secure/${PROTON_EXT_ID}`;
+async function refreshProtonExtStatus() {
+  if (!el.protonExtStatus) return;
+  try {
+    const list = await window.larp.extList();
+    const found = list.find((e) => e.id === PROTON_EXT_ID);
+    el.protonExtStatus.textContent = found
+      ? `Installed locally (${found.name}, v${found.version || '?'}). Note: Electron has no MV3 service workers, so its background/popup won't run — use the WireGuard connect below for real tunneling.`
+      : 'Extension not installed via LarpBrowser yet.';
+  } catch { /* keep default text */ }
+}
+el.protonExtOpen.addEventListener('click', () => { createTab(PROTON_EXT_URL); closeVpn(); });
+el.protonExtInstall.addEventListener('click', async () => {
+  el.protonExtStatus.textContent = 'Downloading the Proton extension .crx…';
+  const r = await window.larp.extInstallUrl(PROTON_EXT_URL);
+  if (r.ok) showToast('Proton extension downloaded (see caveat below)');
+  else showToast(`Install failed: ${r.output || 'unknown error'}`, true);
+  el.protonExtStatus.textContent = r.output || '';
+  await renderExtensions();
+  await refreshProtonExtStatus();
+});
+el.protonConnectSaved.addEventListener('click', async () => {
+  const list = loadWgProfiles();
+  const profile = list.find((p) => /proton/i.test(p.name)) || list[0] || null;
+  if (!profile) {
+    wgOutput('No saved WireGuard profile yet. Steps: 1) Create account / Sign in above (Proton site). 2) WireGuard config → download a .conf from Proton. 3) Name it (e.g. proton-nl), paste/import it below, Save profile. 4) Then press Connect with my saved Proton config.');
+    showToast('Save a Proton WireGuard config first', true);
+    return;
+  }
+  el.protonConnectSaved.disabled = true;
+  const r = await window.larp.vpnConnect(profile);
+  wgOutput(r.output || '');
+  if (r.ok) {
+    updateSetting('proxyMode', 'system');
+    el.vpnMode.value = 'system';
+    renderVpnStatus();
+    showToast(`Connected via ${profile.name}`);
+  } else {
+    showToast('Proton connect failed — see output below (WireGuard installed?)', true);
+  }
+  el.protonConnectSaved.disabled = false;
+});
 el.vpnInstallHelp.addEventListener('click', () => {
   const isWin = /win/i.test(navigator.platform || '');
   wgOutput(isWin
@@ -1420,6 +1464,7 @@ createTab();
 renderWgProfiles();
 renderVpnProviders();
 void renderExtensions();
+void refreshProtonExtStatus();
 checkForUpdates(false);
 setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 30 * 60 * 1000);
 window.addEventListener('focus', () => {
