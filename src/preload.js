@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.7.0';
+let version = '1.7.1';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);

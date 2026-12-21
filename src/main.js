@@ -39,6 +39,7 @@ const PROXY_MODES = new Set(['system', 'direct', 'manual']);
 
 let win = null;
 let splashWin = null;
+let splashShownAt = 0;
 let blockerEnabled = true;
 let webrtcGuard = true;
 
@@ -1052,7 +1053,9 @@ function setupSession() {
 
 function showSplash(config) {
   if (config.splashEnabled === false) return null;
-  const duration = Math.min(5000, Math.max(0, Number(config.splashDurationMs) || 2200));
+  const raw = Number(config.splashDurationMs);
+  const duration = Number.isFinite(raw) ? Math.min(5000, Math.max(0, raw)) : 2200;
+  if (duration === 0) return null; // slider at 0 = no splash (0 used to fudge back to 2200)
   const defaultImg = pathToFileURL(path.join(__dirname, '..', 'assets', 'logo.gif')).href;
   const img = typeof config.splashUrl === 'string' && config.splashUrl.trim()
     ? config.splashUrl.trim()
@@ -1063,9 +1066,9 @@ function showSplash(config) {
     backgroundColor: '#0f1116',
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
-  const query = `img=${encodeURIComponent(img)}&ms=${duration}`;
+  const query = `img=${encodeURIComponent(img)}&ms=${Math.min(duration, 600)}`;
   splash.loadFile(path.join(__dirname, 'ui', 'splash.html'), { query });
-  splash.once('ready-to-show', () => splash.show());
+  splash.once('ready-to-show', () => { splashShownAt = Date.now(); splash.show(); });
   splashWin = splash;
   return { splash, duration };
 }
@@ -1091,14 +1094,18 @@ function createWindow() {
     revealed = true;
     if (splashWin && !splashWin.isDestroyed()) splashWin.close();
     splashWin = null;
-    if (win && !win.isDestroyed()) win.show();
+    if (win && !win.isDestroyed()) { win.show(); win.focus(); }
   };
   win.once('ready-to-show', () => {
-    if (splashInfo) setTimeout(reveal, splashInfo.duration);
-    else reveal();
+    if (!splashInfo) { reveal(); return; }
+    // Window is painted: close the splash as soon as the logo had its moment.
+    // Duration is a ceiling (capped at 600ms visible), never a forced wait.
+    const floor = Math.min(splashInfo.duration, 600);
+    const wait = splashShownAt ? Math.max(0, floor - (Date.now() - splashShownAt)) : floor;
+    setTimeout(reveal, wait);
   });
   // Safety net: never trap the user behind the splash if something stalls.
-  setTimeout(reveal, 6000);
+  setTimeout(reveal, 3500);
 
   win.on('maximize', () => win.webContents.send('window-state', true));
   win.on('unmaximize', () => win.webContents.send('window-state', false));
