@@ -1164,7 +1164,7 @@ window.larp.onUpdateProgress((p) => {
   if (p.state === 'downloading') {
     setUpdatePill(p.percent != null ? `Downloading update… ${p.percent}%` : 'Downloading update…', 'downloading', 'Downloading the latest LarpBrowser release…');
   } else if (p.state === 'installing') {
-    setUpdatePill('Installing… reopening updated', 'downloading', 'Installing the update — LarpBrowser will close and reopen.');
+    setUpdatePill('Updating… closing & reopening', 'downloading', 'Installing the update — the old version will close, be replaced, and LarpBrowser will reopen updated.');
   }
 });
 el.updateLater.addEventListener('click', () => {

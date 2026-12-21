@@ -256,14 +256,17 @@ async function applyUpdate() {
     if (!asset) return { ok: false, output: `Download failed: ${lastErr && lastErr.message ? lastErr.message : lastErr}` };
     sendUpdateProgress({ state: 'installing', name: asset.name });
 
-    const quitSoon = () => setTimeout(() => app.quit(), 1500);
+    const quitSoon = () => setTimeout(() => app.quit(), 2000);
     if (process.platform === 'win32') {
       const q = (p) => `'${String(p).replace(/'/g, "''")}'`;
       let script;
       if (/portable\.exe$/i.test(asset.name)) {
+        const staged = `${process.execPath}.new`;
         script = [
-          'Start-Sleep -Seconds 2',
-          `Copy-Item -LiteralPath ${q(dest)} -Destination ${q(process.execPath)} -Force`,
+          'Start-Sleep -Seconds 3',
+          `Copy-Item -LiteralPath ${q(dest)} -Destination ${q(staged)} -Force`,
+          `Remove-Item -LiteralPath ${q(process.execPath)} -Force -ErrorAction SilentlyContinue`,
+          `Move-Item -LiteralPath ${q(staged)} -Destination ${q(process.execPath)} -Force`,
           `Start-Process -FilePath ${q(process.execPath)}`,
         ].join('\r\n');
       } else {
