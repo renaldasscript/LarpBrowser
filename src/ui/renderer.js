@@ -712,7 +712,7 @@ function isNewer(a, b) {
   }
   return false;
 }
-async function checkForUpdates(manual) {
+async function checkForUpdates(manual, isRetry) {
   if (manual) { el.updateStatus.textContent = 'Checking GitHub Releases…'; }
   try {
     const res = await fetch('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest', {
@@ -735,6 +735,7 @@ async function checkForUpdates(manual) {
     if (manual) el.updateStatus.textContent = `Update available: ${tag} — use the banner at the top of the browser.`;
   } catch (err) {
     if (manual) { el.updateStatus.textContent = `Update check failed: ${err.message}`; showToast(`Update check failed: ${err.message}`, true); }
+    else if (!isRetry) setTimeout(() => checkForUpdates(false, true), 3000);
   }
 }
 
