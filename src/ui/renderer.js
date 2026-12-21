@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   proxyMode: 'system', proxyRules: 'socks5://127.0.0.1:9050',
   webrtcGuard: true, httpsFirst: true,
   splashEnabled: true, splashDurationMs: 2200, splashUrl: '',
+  bgUrl: '', bgType: '', bgSound: false, bgDim: true,
   customCss: '', customJs: '', runPageJs: false, pageJs: '',
 };
 
@@ -52,6 +53,7 @@ const el = {};
  'update-pill','update-pill-label',
  'vpn-provider-select','vpn-provider-note','vpn-create-account','vpn-signin-provider','vpn-wg-help','vpn-account-email','vpn-account-save','vpn-account-status','vpn-install-help',
  'ext-btn','ext-url','ext-install-url-btn','ext-file','ext-list','ext-status',
+ 'set-bg-url','bg-apply-url','bg-file','set-bg-sound','set-bg-dim','bg-clear','bg-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -429,6 +431,35 @@ function closeSignin() { el.signin.classList.add('hidden'); }
 
 // ---------- settings ----------
 let customCssStyle = null;
+const BG_VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
+function bgKind(url, declared) {
+  if (declared) return declared;
+  return BG_VIDEO_RE.test(String(url || '')) ? 'video' : 'image';
+}
+function applyBackground() {
+  const s = state.settings;
+  const layer = document.getElementById('nt-bg');
+  if (!layer) return;
+  const url = (s.bgUrl || '').trim();
+  document.body.classList.toggle('has-bg', Boolean(url));
+  if (!url) { layer.replaceChildren(); layer.classList.remove('dim'); return; }
+  if (el.bgStatus) el.bgStatus.textContent = url.startsWith('file:') ? 'Local background file active.' : `Background: ${url.slice(0, 80)}`;
+  layer.classList.toggle('dim', s.bgDim !== false);
+  if (bgKind(url, s.bgType) === 'video') {
+    const vid = document.createElement('video');
+    vid.className = 'nt-bg-video';
+    vid.src = url;
+    vid.autoplay = true; vid.loop = true; vid.playsInline = true;
+    vid.muted = !s.bgSound;
+    layer.replaceChildren(vid);
+    vid.play().catch(() => {});
+  } else {
+    const img = document.createElement('img');
+    img.className = 'nt-bg-img';
+    img.src = url; img.alt = '';
+    layer.replaceChildren(img);
+  }
+}
 function ensureCustomCss() {
   if (!customCssStyle) { customCssStyle = document.createElement('style'); customCssStyle.id = 'custom-css'; document.head.append(customCssStyle); }
   customCssStyle.textContent = state.settings.customCss || '';
@@ -452,6 +483,7 @@ function applySettings() {
   el.shield.classList.toggle('off', !s.blockTrackers);
   el.shield.title = s.blockTrackers ? 'Tracker blocking: on' : 'Tracker blocking: off';
   ensureCustomCss();
+  applyBackground();
   renderBookmarkBar();
   syncSettingsInputs();
   syncToMain();
@@ -468,6 +500,10 @@ function syncSettingsInputs() {
   el.setShowProfile.checked = s.showProfile; el.setShowShield.checked = s.showShield;
   el.setSplashEnabled.checked = s.splashEnabled; el.setSplashMs.value = s.splashDurationMs; el.splashmsOut.textContent = s.splashDurationMs;
   el.setSplashUrl.value = s.splashUrl || '';
+  el.setBgUrl.value = s.bgUrl || '';
+  el.setBgSound.checked = Boolean(s.bgSound);
+  el.setBgDim.checked = s.bgDim !== false;
+  if (el.bgStatus) el.bgStatus.textContent = s.bgUrl ? (String(s.bgUrl).startsWith('file:') ? 'Local background file active.' : `Background: ${String(s.bgUrl).slice(0, 80)}`) : 'No custom background set.';
   el.setSearch.value = s.searchEngine; el.setCustomSearch.value = s.customSearch;
   el.setCustomSearch.disabled = s.searchEngine !== 'custom';
   el.setHome.value = s.homePage;
@@ -598,6 +634,32 @@ el.setShowShield.addEventListener('change', () => updateSetting('showShield', el
 el.setSplashEnabled.addEventListener('change', () => updateSetting('splashEnabled', el.setSplashEnabled.checked));
 el.setSplashMs.addEventListener('input', () => updateSetting('splashDurationMs', Number(el.setSplashMs.value)));
 el.setSplashUrl.addEventListener('change', () => updateSetting('splashUrl', el.setSplashUrl.value.trim()));
+el.bgApplyUrl.addEventListener('click', () => {
+  const url = el.setBgUrl.value.trim();
+  updateSetting('bgType', bgKind(url, ''));
+  updateSetting('bgUrl', url);
+});
+el.setBgSound.addEventListener('change', () => updateSetting('bgSound', el.setBgSound.checked));
+el.setBgDim.addEventListener('change', () => updateSetting('bgDim', el.setBgDim.checked));
+el.bgClear.addEventListener('click', () => { updateSetting('bgUrl', ''); updateSetting('bgType', ''); });
+el.bgFile.addEventListener('change', async () => {
+  const file = el.bgFile.files && el.bgFile.files[0];
+  if (!file) return;
+  el.bgStatus.textContent = `Saving ${file.name}…`;
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < buf.length; i += CHUNK) binary += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+  const r = await window.larp.bgSaveFile({ name: file.name, data: btoa(binary) });
+  if (r.ok) {
+    updateSetting('bgType', /^video\//i.test(file.type) || BG_VIDEO_RE.test(file.name) ? 'video' : 'image');
+    updateSetting('bgUrl', r.url);
+    showToast('Background set');
+  } else {
+    showToast(`Background failed: ${r.output || 'unknown error'}`, true);
+  }
+  el.bgFile.value = '';
+});
 el.setSearch.addEventListener('change', () => updateSetting('searchEngine', el.setSearch.value));
 el.setCustomSearch.addEventListener('change', () => updateSetting('customSearch', el.setCustomSearch.value.trim()));
 el.setHome.addEventListener('change', () => updateSetting('homePage', el.setHome.value.trim() || DEFAULT_SETTINGS.homePage));

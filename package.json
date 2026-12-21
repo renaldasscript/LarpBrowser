@@ -1,7 +1,7 @@
 {
   "name": "larpbrowser",
   "productName": "LarpBrowser",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "LarpBrowser — a lightweight, privacy-focused, super-customisable Chromium browser for Windows and Linux",
   "main": "src/main.js",
   "license": "MIT",
@@ -41,8 +41,9 @@
       "artifactName": "${productName}-${version}-portable.${ext}"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "artifactName": "${productName}-Setup-${version}.${ext}"

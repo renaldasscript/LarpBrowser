@@ -383,6 +383,13 @@ body.page-fullscreen #chrome{display:none}
 .load-error-card h3{margin:0 0 8px;font-size:17px}
 #load-error-text{margin:0 0 6px;word-break:break-word;font-size:12.5px;color:var(--text-dim);font-family:ui-monospace,Consolas,monospace}
 
+/* ---------- v1.5.0: custom new-tab backgrounds ---------- */
+#nt-bg{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#nt-bg.dim::after{content:'';position:absolute;inset:0;background:rgba(3,4,8,.55)}
+.nt-bg-img,.nt-bg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+body.has-bg .nt-moon,body.has-bg .nt-mountains,body.has-bg .nt-lake{display:none}
+body.has-bg #newtab{background:#05070d}
+
 /* ---------- v1.2.2: bigger top-right buttons, flatter/human design ---------- */
 body{background:var(--bg)}
 #chrome{background:var(--bg-chrome);box-shadow:none}

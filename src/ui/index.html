@@ -47,6 +47,7 @@
 
 <main id="views">
   <section id="newtab">
+    <div id="nt-bg"></div>
     <div class="nt-moon"></div>
     <svg class="nt-mountains" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
       <path d="M0,210 L150,120 L300,180 L460,90 L620,170 L780,110 L940,185 L1100,95 L1260,160 L1440,120 L1440,320 L0,320 Z" fill="rgba(120,140,190,.14)"/>
@@ -307,6 +308,19 @@
       <p class="fineprint">Only paste code you wrote or trust. This is your browser — you own it.</p>
     </section>
 
+    <section class="setting"><h3>New-tab background (image / GIF / video)</h3>
+      <p class="fineprint">Shown full-screen behind the dashboard on new tabs. Images (jpg/png/webp/gif — animated GIFs play) or videos (mp4/webm — plays looped; sound on/off below). Paste a URL or pick a local file. Local files are saved into your profile so they survive restarts.</p>
+      <label class="lbl">Background URL<input id="set-bg-url" class="field" type="text" placeholder="https://…/wallpaper.jpg or …/clip.mp4"/></label>
+      <div class="btn-row">
+        <button id="bg-apply-url" class="btn primary">Use URL</button>
+        <label class="btn filebtn">Pick local file<input id="bg-file" type="file" accept="image/*,video/*,.gif,.webp,.avif,.mp4,.webm,.mov,.m4v"hidden/></label>
+      </div>
+      <label class="row"><span>Video sound</span><input id="set-bg-sound" type="checkbox"/></label>
+      <label class="row"><span>Dim background</span><input id="set-bg-dim" type="checkbox" checked/></label>
+      <button id="bg-clear" class="btn danger">Clear background (default night scene)</button>
+      <p class="fineprint" id="bg-status">No custom background set.</p>
+    </section>
+
     <section class="setting"><h3>Bookmark vault (encrypted)</h3>
       <div id="vault-setup">
         <p class="fineprint">AES-256-GCM + PBKDF2-SHA256. Ciphertext only on disk.</p>
@@ -346,7 +360,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.4.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.5.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

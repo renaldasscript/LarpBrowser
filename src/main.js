@@ -415,6 +415,27 @@ async function extInjectForUrl(url) {
   } catch { return null; }
   return scripts.join('\n;\n') || null;
 }
+function backgroundsDir() {
+  const dir = path.join(app.getPath('userData'), 'backgrounds');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+async function saveBackgroundFile(payload) {
+  const name = safeBgName(payload && payload.name ? payload.name : 'background');
+  const b64 = payload && typeof payload.data === 'string' ? payload.data : '';
+  if (!b64) return { ok: false, output: 'No file data received.' };
+  let buffer;
+  try { buffer = Buffer.from(b64, 'base64'); } catch { return { ok: false, output: 'Could not decode the file.' }; }
+  if (buffer.length > 200 * 1024 * 1024) return { ok: false, output: 'File too large (max 200 MB).' };
+  const stamp = Date.now().toString(36);
+  const fileName = `${stamp}-${name}`;
+  const filePath = path.join(backgroundsDir(), fileName);
+  fs.writeFileSync(filePath, buffer);
+  return { ok: true, path: filePath, url: pathToFileURL(filePath).href, name: fileName };
+}
+function safeBgName(name) {
+  return String(name || 'background').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'background';
+}
 async function applyProxy(config) {
   const mode = PROXY_MODES.has(config.proxyMode) ? config.proxyMode : 'system';
   try {
@@ -640,6 +661,7 @@ function registerIpc() {
   ipcMain.handle('tor-stop', async () => torStop());
   ipcMain.handle('apply-update', async () => applyUpdate());
   ipcMain.handle('get-latest-tag', async () => resolveLatestTag());
+  ipcMain.handle('bg-save-file', async (e, payload) => saveBackgroundFile(payload));
   ipcMain.handle('ext-list', async () => {
     const cfg = readConfig();
     const list = (Array.isArray(cfg.extensions) ? cfg.extensions : []).filter(Boolean);

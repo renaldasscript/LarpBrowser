@@ -139,9 +139,21 @@ Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
 - Kill-switch note: in proxy/Tor modes, if the proxy dies, web traffic fails
   closed (no direct fallback) inside LarpBrowser.
 
+## New-tab backgrounds
+
+Settings → New-tab background: paste a URL or pick a local file. Images
+(jpg/png/webp/gif — animated GIFs play) and videos (mp4/webm/mov — looped,
+muted by default, toggle sound) fill the new-tab page behind the dashboard.
+Local files are copied into your profile's `backgrounds/` folder, so they
+survive restarts and updates. Clear returns to the default night scene.
+
 ## Updates
 
-On launch (and every 2 minutes / on window focus) LarpBrowser checks GitHub
+Updating replaces the old install — it does not leave side-by-side versions:
+Windows silent-overwrite Setup install (or portable self-replace), Linux
+`.deb` upgrade via apt, or AppImage self-replace. Your profile (settings,
+bookmarks, extensions) is kept. On launch (and every 30 minutes / on window
+focus) LarpBrowser checks GitHub
 Releases. The **pill at the top right** always shows the real state:
 `✓ Up to date` when current, or a pink `Old version — click to update` when a
 newer release exists. Clicking it (or **Update now** in the banner) downloads
