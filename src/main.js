@@ -4,6 +4,7 @@ const { app, BrowserWindow, Menu, ipcMain, session, webContents } = require('ele
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { spawn } = require('node:child_process');
 
 app.setName('LarpBrowser');
 
@@ -74,6 +75,90 @@ async function applyProxy(config) {
       await session.defaultSession.setProxy({ mode });
     }
   } catch { /* malformed proxy string: keep previous config */ }
+}
+let stripReferer = false;
+let uniformUA = false;
+function uniformUserAgent() {
+  return process.platform === 'win32'
+    ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
+    : 'Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0';
+}
+function applyOpsec() {
+  const ses = session.defaultSession;
+  const ua = ses.getUserAgent().replace(/\sElectron\/[\d.]+/, '').replace(/\sLarpBrowser\/[\d.]+/i, '');
+  ses.setUserAgent(uniformUA ? uniformUserAgent() : ua);
+  if (!stripReferer) {
+    ses.webRequest.onBeforeSendHeaders(null);
+    return;
+  }
+  ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
+    const headers = { ...details.requestHeaders };
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'referer' || lower === 'x-forwarded-for' || lower === 'x-real-ip' || lower === 'forwarded') {
+        delete headers[key];
+      }
+    }
+    callback({ requestHeaders: headers });
+  });
+}
+function runCommand(file, args, timeoutMs = 90000) {
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    const done = (result) => { if (!settled) { settled = true; resolve(result); } };
+    let child;
+    try { child = spawn(file, args, { windowsHide: true }); }
+    catch (err) { done({ ok: false, output: String(err && err.message ? err.message : err) }); return; }
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } done({ ok: false, output: 'Timed out waiting for the system VPN command (UAC/admin prompt cancelled?).' }); }, timeoutMs);
+    child.stdout.on('data', (d) => { out += d.toString(); });
+    child.stderr.on('data', (d) => { out += d.toString(); });
+    child.on('error', (err) => { clearTimeout(timer); done({ ok: false, output: `${out}\n${err.message}`.trim() }); });
+    child.on('close', (code) => { clearTimeout(timer); done({ ok: code === 0, output: out.trim() || `exit code ${code}` }); });
+  });
+}
+function vpnDir() {
+  const dir = path.join(app.getPath('userData'), 'wireguard');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+async function vpnConnect(name, configText) {
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name || '')) return { ok: false, output: 'Invalid profile name (letters, numbers, - and _ only).' };
+  if (!configText || !/\[Interface\]/.test(configText)) return { ok: false, output: 'That does not look like a WireGuard config (missing [Interface]).' };
+  const file = path.join(vpnDir(), `${name}.conf`);
+  fs.writeFileSync(file, configText);
+  writeConfig({ lastVpnProfile: name, lastVpnConfigPath: file });
+  if (process.platform === 'win32') {
+    const ps = `Start-Process -Verb RunAs -Wait -FilePath "wg" -ArgumentList '/installtunnelservice','${file.replace(/'/g, "''")}'`;
+    const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
+    return { ok: r.ok, output: r.output || 'WireGuard service install requested. Check the UAC prompt.' };
+  }
+  if (process.platform === 'linux') {
+    const r = await runCommand('pkexec', ['wg-quick', 'up', file]);
+    return { ok: r.ok, output: r.output || 'wg-quick finished. (Install wireguard-tools / tig?)' };
+  }
+  const r = await runCommand('wg-quick', ['up', file]);
+  return { ok: r.ok, output: r.output };
+}
+async function vpnDisconnect(name) {
+  const cfg = readConfig();
+  const target = /^[A-Za-z0-9_-]{1,32}$/.test(name || '') ? name : cfg.lastVpnProfile;
+  if (!target) return { ok: false, output: 'No active WireGuard profile recorded.' };
+  if (process.platform === 'win32') {
+    const ps = `Start-Process -Verb RunAs -Wait -FilePath "wg" -ArgumentList '/uninstalltunnelservice','${target.replace(/'/g, "''")}'`;
+    const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
+    return { ok: r.ok, output: r.output };
+  }
+  if (process.platform === 'linux') {
+    const file = cfg.lastVpnConfigPath || path.join(vpnDir(), `${target}.conf`);
+    const r = await runCommand('pkexec', ['wg-quick', 'down', file]);
+    return { ok: r.ok, output: r.output };
+  }
+  return { ok: false, output: 'Disconnect helper only implemented for Windows/Linux.' };
+}
+async function vpnStatus() {
+  if (process.platform === 'win32') return runCommand('wg', ['show', 'interfaces'], 15000);
+  return runCommand('wg', ['show', 'interfaces'], 15000);
 }
 function shortcutFor(input) {
   const parts = [];
@@ -186,6 +271,19 @@ function registerIpc() {
     };
     writeConfig(next); await applyProxy(next); return next;
   });
+  ipcMain.on('set-opsec', (e, cfg) => {
+    uniformUA = Boolean(cfg && cfg.uniformUA);
+    stripReferer = Boolean(cfg && cfg.stripReferer);
+    writeConfig({
+      uniformUA, stripReferer,
+      opsecClearOnQuit: Boolean(cfg && cfg.opsecClearOnQuit),
+      opsecMode: Boolean(cfg && cfg.opsecMode),
+    });
+    applyOpsec();
+  });
+  ipcMain.handle('vpn-connect', async (e, profile) => vpnConnect(profile && profile.name, profile && profile.config));
+  ipcMain.handle('vpn-disconnect', async (e, name) => vpnDisconnect(typeof name === 'string' ? name : ''));
+  ipcMain.handle('vpn-status', async () => vpnStatus());
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();
@@ -224,10 +322,24 @@ app.whenReady().then(() => {
   const config = readConfig();
   blockerEnabled = config.blockTrackers !== false;
   webrtcGuard = config.webrtcGuard !== false;
+  uniformUA = Boolean(config.uniformUA);
+  stripReferer = Boolean(config.stripReferer);
   applyBlocker();
+  applyOpsec();
   void applyProxy(config);
   registerIpc();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+let opsecCleared = false;
+app.on('before-quit', (event) => {
+  const cfg = readConfig();
+  if (cfg.opsecClearOnQuit && !opsecCleared) {
+    event.preventDefault();
+    opsecCleared = true;
+    const ses = session.defaultSession;
+    Promise.allSettled([ses.clearStorageData(), ses.clearCache()])
+      .finally(() => app.quit());
+  }
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -1,17 +1,24 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
+let version = '1.1.0';
+try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
   ipcRenderer.on(channel, listener);
   return () => ipcRenderer.removeListener(channel, listener);
 };
 contextBridge.exposeInMainWorld('larp', {
+  version,
   minimize: () => ipcRenderer.send('window-minimize'),
   maximize: () => ipcRenderer.send('window-maximize'),
   close: () => ipcRenderer.send('window-close'),
   setBlocker: (v) => ipcRenderer.send('set-blocker', v),
   setWebRtc: (v) => ipcRenderer.send('set-webrtc', v),
   setProxy: (s) => ipcRenderer.invoke('set-proxy', s),
+  setOpsec: (cfg) => ipcRenderer.send('set-opsec', cfg),
+  vpnConnect: (profile) => ipcRenderer.invoke('vpn-connect', profile),
+  vpnDisconnect: (name) => ipcRenderer.invoke('vpn-disconnect', name),
+  vpnStatus: () => ipcRenderer.invoke('vpn-status'),
   syncConfig: (cfg) => ipcRenderer.send('sync-config', cfg),
   clearData: () => ipcRenderer.invoke('clear-data'),
   onShortcut: on('shortcut'),

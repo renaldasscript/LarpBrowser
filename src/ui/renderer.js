@@ -3,7 +3,8 @@
 const DEFAULT_LOGO = '../../assets/logo.gif';
 
 const DEFAULT_SETTINGS = {
-  theme: 'dark', accent: '#5aa2ff', bg: '', chromeBg: '', textColor: '',
+  theme: 'dark', accent: '#e93fd8', bg: '', chromeBg: '', textColor: '',
+  opsecMode: false, uniformUA: false, stripReferer: false, opsecClearOnQuit: false,
   radius: 10, fontSize: 13, font: 'system', fontCustom: '', density: 'comfortable',
   searchEngine: 'duckduckgo', customSearch: '', homePage: 'https://duckduckgo.com',
   blockTrackers: true, showBookmarkBar: false, showHome: true, showProfile: true, showShield: true,
@@ -38,6 +39,11 @@ const el = {};
  'set-splash-enabled','set-splash-ms','splashms-out','set-splash-url','splash-preview',
  'set-search','set-custom-search','set-home','set-block','set-https-first','set-webrtc','set-proxy-mode','set-proxy-rules',
  'set-custom-css','set-custom-js','set-run-page-js','set-page-js',
+ 'vpn-btn','vpn-btn-label','update-banner','update-text','update-now','update-later',
+ 'vpn-modal','vpn-close','vpn-status','vpn-ip','vpn-check-ip','vpn-mode','tor-copy-cmd',
+ 'opsec-mode','opsec-uniform-ua','opsec-strip-referer','opsec-clear-quit',
+ 'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output',
+ 'app-version-text','btn-check-updates','update-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -71,6 +77,14 @@ const state = {
 };
 if (!state.profile.name && !state.profile.email) state.profile = null;
 
+// One-time migration: old default blue accent -> new pink/black Chrome-style default.
+try {
+  if (!localStorage.getItem('larp.uiVersion')) {
+    if (state.settings.accent === '#5aa2ff') state.settings.accent = DEFAULT_SETTINGS.accent;
+    localStorage.setItem('larp.uiVersion', '2');
+  }
+} catch { /* storage unavailable */ }
+
 function saveSettings() { localStorage.setItem('larp.settings', JSON.stringify(state.settings)); }
 function syncToMain() {
   const s = state.settings;
@@ -78,6 +92,7 @@ function syncToMain() {
     blockTrackers: s.blockTrackers, webrtcGuard: s.webrtcGuard,
     proxyMode: s.proxyMode, proxyRules: s.proxyRules,
     splashEnabled: s.splashEnabled, splashDurationMs: s.splashDurationMs, splashUrl: s.splashUrl,
+    opsecMode: s.opsecMode, uniformUA: s.uniformUA, stripReferer: s.stripReferer, opsecClearOnQuit: s.opsecClearOnQuit,
   });
 }
 function logoUrl() { return (state.settings.splashUrl || '').trim() || DEFAULT_LOGO; }
@@ -202,9 +217,17 @@ function wireWebview(tab, webview) {
   webview.addEventListener('enter-html-full-screen', () => document.body.classList.add('page-fullscreen'));
   webview.addEventListener('leave-html-full-screen', () => document.body.classList.remove('page-fullscreen'));
   webview.addEventListener('dom-ready', () => {
-    if (state.settings.runPageJs && state.settings.pageJs) {
-      try { const p = webview.executeJavaScript(state.settings.pageJs); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+    const runPage = (code) => {
+      try { const p = webview.executeJavaScript(code); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+    };
+    if (state.settings.opsecMode) {
+      // Basic fingerprint hardening for OPSEC mode (hardware/driver signals vary).
+      runPage(`(() => { try {
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+      } catch (e) {} })();`);
     }
+    if (state.settings.runPageJs && state.settings.pageJs) runPage(state.settings.pageJs);
   });
 }
 function createWebview(tab, url) {
@@ -376,7 +399,7 @@ function applySettings() {
 function syncSettingsInputs() {
   const s = state.settings;
   el.setTheme.value = s.theme; el.setAccent.value = s.accent;
-  el.setBg.value = s.bg || '#0f1116'; el.setChromeBg.value = s.chromeBg || '#12151c'; el.setText.value = s.textColor || '#e8eaf0';
+  el.setBg.value = s.bg || '#06030a'; el.setChromeBg.value = s.chromeBg || '#150a1d'; el.setText.value = s.textColor || '#f4eef9';
   el.setRadius.value = s.radius; el.radiusOut.textContent = s.radius;
   el.setFontsize.value = s.fontSize; el.fontsizeOut.textContent = s.fontSize;
   el.setFont.value = s.font; el.setFontCustom.value = s.fontCustom || '';
@@ -392,6 +415,11 @@ function syncSettingsInputs() {
   el.setProxyMode.value = s.proxyMode; el.setProxyRules.value = s.proxyRules; el.setProxyRules.disabled = s.proxyMode !== 'manual';
   el.setCustomCss.value = s.customCss || ''; el.setCustomJs.value = s.customJs || '';
   el.setRunPageJs.checked = s.runPageJs; el.setPageJs.value = s.pageJs || '';
+  el.opsecMode.checked = s.opsecMode; el.opsecUniformUa.checked = s.uniformUA;
+  el.opsecStripReferer.checked = s.stripReferer; el.opsecClearQuit.checked = s.opsecClearOnQuit;
+  el.vpnMode.value = s.proxyMode === 'manual' && /9050/.test(s.proxyRules || '') ? 'tor' : s.proxyMode;
+  el.appVersionText.textContent = `Current version: LarpBrowser ${window.larp.version}`;
+  renderVpnStatus();
   el.setConfigJson.value = JSON.stringify(s, null, 2);
 }
 function updateSetting(key, value) {
@@ -400,6 +428,12 @@ function updateSetting(key, value) {
   if (key === 'blockTrackers') window.larp.setBlocker(Boolean(value));
   if (key === 'webrtcGuard') window.larp.setWebRtc(Boolean(value));
   if (key === 'proxyMode' || key === 'proxyRules') window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+  if (['opsecMode', 'uniformUA', 'stripReferer', 'opsecClearOnQuit'].includes(key)) {
+    window.larp.setOpsec({
+      opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,
+      stripReferer: state.settings.stripReferer, opsecClearOnQuit: state.settings.opsecClearOnQuit,
+    });
+  }
 }
 function runCustomJs() {
   const code = state.settings.customJs;
@@ -609,12 +643,223 @@ window.larp.onWindowState((maximized) => {
   el.winMax.title = maximized ? 'Restore' : 'Maximize';
 });
 
+// ---------- VPN center ----------
+function routeLabel() {
+  const s = state.settings;
+  if (s.proxyMode === 'manual' && /9050/.test(s.proxyRules || '')) return 'Tor onion network';
+  if (s.proxyMode === 'manual') return 'Custom proxy';
+  if (s.proxyMode === 'system') return 'System VPN / WireGuard';
+  return 'Direct — no VPN';
+}
+function renderVpnStatus() {
+  const label = routeLabel();
+  const protectedRoute = state.settings.proxyMode !== 'direct';
+  el.vpnStatus.textContent = label + (state.settings.opsecMode ? ' · OPSEC on' : '');
+  el.vpnBtnLabel.textContent = state.settings.proxyMode === 'manual' && /9050/.test(state.settings.proxyRules || '')
+    ? 'Tor' : protectedRoute ? 'VPN' : 'No VPN';
+  el.vpnBtn.classList.toggle('protected', protectedRoute);
+  el.vpnBtn.title = `VPN & onion routing — ${label}`;
+}
+function openVpn() { renderVpnStatus(); renderWgProfiles(); el.vpnModal.classList.remove('hidden'); }
+function closeVpn() { el.vpnModal.classList.add('hidden'); }
+
+function loadWgProfiles() { return loadJSON('larp.wgProfiles', []); }
+function saveWgProfiles(list) { localStorage.setItem('larp.wgProfiles', JSON.stringify(list)); }
+function renderWgProfiles() {
+  const list = loadWgProfiles();
+  el.wgList.replaceChildren(...list.map((p) => {
+    const opt = document.createElement('option');
+    opt.value = p.name; opt.textContent = p.name;
+    return opt;
+  }));
+  if (!list.length) {
+    const opt = document.createElement('option');
+    opt.value = ''; opt.textContent = 'No WireGuard profiles saved yet';
+    el.wgList.append(opt);
+  }
+}
+function wgOutput(text) { el.wgOutput.textContent = text; }
+
+// ---------- updates ----------
+let pendingUpdate = null; // { tag, url }
+function parseVersion(v) { return String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0); }
+function isNewer(a, b) {
+  const pa = parseVersion(a); const pb = parseVersion(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
+}
+async function checkForUpdates(manual) {
+  if (manual) { el.updateStatus.textContent = 'Checking GitHub Releases…'; }
+  try {
+    const res = await fetch('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
+    const rel = await res.json();
+    const tag = rel.tag_name || '';
+    if (!tag || !isNewer(tag, window.larp.version)) {
+      if (manual) { el.updateStatus.textContent = `You're up to date (LarpBrowser ${window.larp.version}).`; showToast('LarpBrowser is up to date'); }
+      return;
+    }
+    let dismissed = '';
+    try { dismissed = localStorage.getItem('larp.updateDismissedVersion') || ''; } catch { /* ignore */ }
+    pendingUpdate = { tag, url: rel.html_url };
+    if (manual || dismissed !== tag) {
+      el.updateText.textContent = `🎉 LarpBrowser ${tag} is available (you have ${window.larp.version}).`;
+      el.updateBanner.classList.remove('hidden');
+    }
+    if (manual) el.updateStatus.textContent = `Update available: ${tag} — use the banner at the top of the browser.`;
+  } catch (err) {
+    if (manual) { el.updateStatus.textContent = `Update check failed: ${err.message}`; showToast(`Update check failed: ${err.message}`, true); }
+  }
+}
+
+// ---------- VPN / OPSEC / updates events ----------
+el.vpnBtn.addEventListener('click', openVpn);
+el.vpnClose.addEventListener('click', closeVpn);
+el.vpnModal.addEventListener('click', (e) => { if (e.target === el.vpnModal) closeVpn(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeVpn(); closeSignin(); }
+});
+document.querySelectorAll('.vpn-provider').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    createTab(btn.dataset.url);
+    closeVpn();
+    showToast(`Opening ${btn.dataset.provider} sign-in — download a WireGuard config there, then import it below`);
+  });
+});
+document.querySelectorAll('.open-url-btn').forEach((btn) => {
+  btn.addEventListener('click', () => { createTab(btn.dataset.url); closeVpn(); });
+});
+el.vpnMode.addEventListener('change', () => {
+  const mode = el.vpnMode.value;
+  if (mode === 'tor') {
+    updateSetting('proxyRules', 'socks5://127.0.0.1:9050');
+    updateSetting('proxyMode', 'manual');
+    showToast('Tor onion routing on (needs Tor running on 127.0.0.1:9050)');
+  } else if (mode === 'manual') {
+    updateSetting('proxyMode', 'manual');
+  } else {
+    updateSetting('proxyMode', mode);
+  }
+  renderVpnStatus();
+});
+el.vpnCheckIp.addEventListener('click', async () => {
+  el.vpnIp.textContent = 'checking…';
+  try {
+    const res = await fetch('https://api.ipify.org?format=json');
+    const data = await res.json();
+    el.vpnIp.textContent = `${data.ip}  (via ${routeLabel()})`;
+  } catch {
+    el.vpnIp.textContent = 'check failed — is Tor/VPN actually connected?';
+  }
+});
+el.torCopyCmd.addEventListener('click', async () => {
+  const isWin = /win/i.test(navigator.platform || '');
+  const cmd = isWin
+    ? 'Get Tor Expert Bundle from torproject.org/download, unzip it, then run: .\\tor.exe -SocksPort 9050'
+    : 'sudo apt install tor && sudo service tor start   # other distros: install the "tor" package, then start it';
+  try { await navigator.clipboard.writeText(cmd); showToast('Tor install command copied'); }
+  catch { wgOutput(cmd); }
+});
+el.opsecMode.addEventListener('change', () => {
+  const on = el.opsecMode.checked;
+  updateSetting('opsecMode', on);
+  if (on) {
+    updateSetting('uniformUA', true);
+    updateSetting('stripReferer', true);
+    updateSetting('opsecClearOnQuit', true);
+    updateSetting('blockTrackers', true);
+    updateSetting('webrtcGuard', true);
+    updateSetting('proxyRules', 'socks5://127.0.0.1:9050');
+    updateSetting('proxyMode', 'manual');
+    el.vpnMode.value = 'tor';
+    showToast('OPSEC mode on — Tor onion routing + shields enabled');
+  }
+  renderVpnStatus();
+});
+el.opsecUniformUa.addEventListener('change', () => updateSetting('uniformUA', el.opsecUniformUa.checked));
+el.opsecStripReferer.addEventListener('change', () => updateSetting('stripReferer', el.opsecStripReferer.checked));
+el.opsecClearQuit.addEventListener('change', () => updateSetting('opsecClearOnQuit', el.opsecClearQuit.checked));
+
+el.wgSave.addEventListener('click', () => {
+  const name = el.wgName.value.trim().replace(/[^\w-]/g, '-').slice(0, 32);
+  const config = el.wgConfig.value;
+  if (!name) { showToast('Give the profile a name', true); return; }
+  if (!/\[Interface\]/.test(config)) { showToast('Paste a WireGuard config ([Interface]…[Peer])', true); return; }
+  const list = loadWgProfiles().filter((p) => p.name !== name);
+  list.push({ name, config });
+  saveWgProfiles(list);
+  renderWgProfiles();
+  el.wgList.value = name;
+  showToast(`WireGuard profile “${name}” saved`);
+});
+el.wgFile.addEventListener('change', async () => {
+  const file = el.wgFile.files && el.wgFile.files[0];
+  if (!file) return;
+  el.wgConfig.value = await file.text();
+  el.wgName.value = file.name.replace(/\.conf$/i, '').replace(/[^\w-]/g, '-').slice(0, 32);
+  el.wgFile.value = '';
+});
+function selectedWgProfile() {
+  const list = loadWgProfiles();
+  return list.find((p) => p.name === el.wgList.value) || list[0] || null;
+}
+el.wgConnect.addEventListener('click', async () => {
+  const profile = selectedWgProfile();
+  if (!profile) { showToast('Save a WireGuard profile first', true); return; }
+  el.wgConnect.disabled = true; el.wgConnect.textContent = 'Connecting…';
+  const r = await window.larp.vpnConnect(profile);
+  wgOutput(r.output || '');
+  if (r.ok) {
+    updateSetting('proxyMode', 'system');
+    el.vpnMode.value = 'system';
+    showToast(`WireGuard “${profile.name}” connected — traffic now routes via your system tunnel`);
+  } else {
+    showToast('WireGuard connect failed — see output below', true);
+  }
+  renderVpnStatus();
+  el.wgConnect.disabled = false; el.wgConnect.textContent = 'Connect';
+});
+el.wgDisconnect.addEventListener('click', async () => {
+  const profile = selectedWgProfile();
+  el.wgDisconnect.disabled = true; el.wgDisconnect.textContent = 'Disconnecting…';
+  const r = await window.larp.vpnDisconnect(profile ? profile.name : '');
+  wgOutput(r.output || '');
+  showToast(r.ok ? 'WireGuard disconnected' : 'Disconnect reported an error — see output below', !r.ok);
+  el.wgDisconnect.disabled = false; el.wgDisconnect.textContent = 'Disconnect';
+});
+el.wgStatusBtn.addEventListener('click', async () => {
+  const r = await window.larp.vpnStatus();
+  wgOutput(r.output || 'No WireGuard interfaces reported (wg is not installed or no tunnel is up).');
+});
+el.updateNow.addEventListener('click', () => {
+  if (pendingUpdate) createTab(pendingUpdate.url);
+  el.updateBanner.classList.add('hidden');
+});
+el.updateLater.addEventListener('click', () => {
+  if (pendingUpdate) {
+    try { localStorage.setItem('larp.updateDismissedVersion', pendingUpdate.tag); } catch { /* ignore */ }
+  }
+  el.updateBanner.classList.add('hidden');
+  showToast('No problem — Settings → Check for updates anytime');
+});
+el.btnCheckUpdates.addEventListener('click', () => checkForUpdates(true));
+
 // ---------- boot ----------
 applySettings();
 renderProfile();
 renderNewTabBookmarks();
 renderVaultUi();
 createTab();
+renderWgProfiles();
+checkForUpdates(false);
+window.larp.setOpsec({
+  opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,
+  stripReferer: state.settings.stripReferer, opsecClearOnQuit: state.settings.opsecClearOnQuit,
+});
 window.larp.setBlocker(state.settings.blockTrackers);
 window.larp.setWebRtc(state.settings.webrtcGuard);
 window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });

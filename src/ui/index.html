@@ -30,11 +30,18 @@
       <input id="omnibox" type="text" spellcheck="false" placeholder="Search or enter an address"/>
       <button id="bookmark-star" class="iconbtn" title="Bookmark this page">☆</button>
     </div>
+    <button id="vpn-btn" class="vpn-pill" title="VPN & onion routing"><span class="vpn-dot"></span><span id="vpn-btn-label">No VPN</span></button>
     <button id="profile-btn" class="avatar" title="Sign in">?</button>
     <button id="btn-settings" class="iconbtn" title="Settings (Ctrl+,)">☰</button>
   </div>
   <div id="bookmarkbar" class="hidden"></div>
 </header>
+
+<div id="update-banner" class="hidden">
+  <span id="update-text">An update is available.</span>
+  <button id="update-now" class="btn primary inline">Update now</button>
+  <button id="update-later" class="btn inline">Later</button>
+</div>
 
 <main id="views">
   <section id="newtab">
@@ -71,6 +78,74 @@
     <label class="lbl">Email<input id="profile-email" class="field" type="email" placeholder="you@example.com"/></label>
     <button id="signin-save" class="btn primary">Save profile</button>
     <button id="signin-signout" class="btn danger">Sign out (clear local profile)</button>
+  </div>
+</div>
+
+<!-- VPN CENTER -->
+<div id="vpn-modal" class="modal hidden">
+  <div class="modal-card wide">
+    <div class="panel-head"><h2>VPN &amp; Onion Routing</h2><button id="vpn-close" class="iconbtn">×</button></div>
+
+    <div class="vpn-status-card">
+      <div><span class="vpn-status-label">Route</span><strong id="vpn-status">Direct — no VPN</strong></div>
+      <div><span class="vpn-status-label">Exit IP seen by websites</span><strong id="vpn-ip">press “Check my IP”</strong></div>
+    </div>
+    <div class="btn-row">
+      <button id="vpn-check-ip" class="btn primary">Check my IP</button>
+      <button class="btn open-url-btn" data-url="https://browserleaks.com/ip">IP leak test</button>
+      <button class="btn open-url-btn" data-url="https://www.dnsleaktest.com/">DNS leak test</button>
+      <button class="btn open-url-btn" data-url="https://check.torproject.org/">Tor check</button>
+    </div>
+
+    <label class="lbl">How should traffic be routed?
+      <select id="vpn-mode" class="field">
+        <option value="direct">Direct (no VPN)</option>
+        <option value="system">System VPN / WireGuard tunnel</option>
+        <option value="tor">Tor onion network (socks5://127.0.0.1:9050)</option>
+        <option value="manual">Custom proxy</option>
+      </select>
+    </label>
+    <p class="fineprint" id="tor-help">Tor mode routes every tab through the Tor network: 3 layered relays (onion routing), so websites and IP-logger links (e.g. Grabify) only ever see the exit-node IP — never yours. DNS also resolves through Tor, and the WebRTC shield stops UDP leaks around it.</p>
+    <div class="btn-row">
+      <button id="tor-copy-cmd" class="btn">Copy Tor install command</button>
+      <button class="btn open-url-btn" data-url="https://www.torproject.org/download/">Get Tor (official)</button>
+    </div>
+
+    <h3 class="modal-h">OPSEC hardening</h3>
+    <label class="row"><span>OPSEC mode (Tor + shields + uniform fingerprint)</span><input id="opsec-mode" type="checkbox"/></label>
+    <label class="row"><span>Uniform Tor-Browser-style user-agent</span><input id="opsec-uniform-ua" type="checkbox"/></label>
+    <label class="row"><span>Strip Referer &amp; forwarded-IP headers</span><input id="opsec-strip-referer" type="checkbox"/></label>
+    <label class="row"><span>Clear all browsing data on quit</span><input id="opsec-clear-quit" type="checkbox"/></label>
+
+    <h3 class="modal-h">Sign in to a VPN provider</h3>
+    <p class="fineprint">Each VPN is its own account — sign in on the provider's own site, then download a WireGuard config there and import it below (Mullvad, Proton, IVPN and Windscribe all offer WireGuard configs). Opening a provider never sends your credentials through LarpBrowser.</p>
+    <div class="provider-grid">
+      <button class="btn vpn-provider" data-provider="Mullvad" data-url="https://mullvad.net/en/account/login">Mullvad</button>
+      <button class="btn vpn-provider" data-provider="Proton VPN" data-url="https://account.protonvpn.com/login">Proton VPN</button>
+      <button class="btn vpn-provider" data-provider="NordVPN" data-url="https://nordaccount.com/login/">NordVPN</button>
+      <button class="btn vpn-provider" data-provider="Surfshark" data-url="https://my.surfshark.com/">Surfshark</button>
+      <button class="btn vpn-provider" data-provider="ExpressVPN" data-url="https://www.expressvpn.com/sign-in">ExpressVPN</button>
+      <button class="btn vpn-provider" data-provider="CyberGhost" data-url="https://www.cyberghostvpn.com/my-account/">CyberGhost</button>
+      <button class="btn vpn-provider" data-provider="PIA" data-url="https://www.privateinternetaccess.com/account/">Private Internet Access</button>
+      <button class="btn vpn-provider" data-provider="Windscribe" data-url="https://windscribe.com/login">Windscribe</button>
+      <button class="btn vpn-provider" data-provider="IVPN" data-url="https://www.ivpn.net/account/">IVPN</button>
+      <button class="btn vpn-provider" data-provider="Tor Project" data-url="https://www.torproject.org/download/">Tor Project</button>
+    </div>
+
+    <h3 class="modal-h">WireGuard profiles (your configs, your machine)</h3>
+    <label class="lbl">Profile name<input id="wg-name" class="field" type="text" placeholder="e.g. mullvad-uk"/></label>
+    <label class="lbl">WireGuard config (.conf)<textarea id="wg-config" class="code" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;PublicKey = ..."></textarea></label>
+    <label class="btn filebtn">Import .conf file<input id="wg-file" type="file" accept=".conf,.txt,text/plain"hidden/></label>
+    <div class="btn-row">
+      <button id="wg-save" class="btn primary">Save profile</button>
+      <button id="wg-status-btn" class="btn">Tunnel status</button>
+    </div>
+    <label class="lbl">Saved profiles<select id="wg-list" class="field"></select></label>
+    <div class="btn-row">
+      <button id="wg-connect" class="btn primary">Connect</button>
+      <button id="wg-disconnect" class="btn danger">Disconnect</button>
+    </div>
+    <pre id="wg-output" class="wg-output">Connect needs WireGuard installed (Windows: wireguard.com/install — approval prompt appears; Linux: sudo apt install wireguard / launch via pkexec).</pre>
   </div>
 </div>
 
@@ -152,6 +227,12 @@
       </div>
     </section>
 
+    <section class="setting"><h3>Updates</h3>
+      <p class="fineprint" id="app-version-text">Current version: …</p>
+      <button id="btn-check-updates" class="btn">Check for updates</button>
+      <p class="fineprint" id="update-status">LarpBrowser checks GitHub Releases on launch and shows an “Update now / Later” banner in the browser when a new version exists.</p>
+    </section>
+
     <section class="setting"><h3>Full config — import / export / edit raw JSON</h3>
       <textarea id="set-config-json" class="code tall" spellcheck="false"></textarea>
       <button id="btn-apply-config" class="btn primary">Apply JSON above</button>
@@ -161,7 +242,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.0.1 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.1.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 

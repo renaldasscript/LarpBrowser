@@ -88,6 +88,40 @@ Settings (gear button, or `Ctrl+,`) — every change applies live and persists:
 - Encrypted bookmark vault: AES-256-GCM, PBKDF2-SHA256 (250k rounds).
 - One-click clear of cookies/cache/site data.
 
+## VPN & onion routing (super OPSEC)
+
+Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
+
+- **Sign in to a VPN:** Mullvad, Proton VPN, NordVPN, Surfshark, ExpressVPN,
+  CyberGhost, PIA, Windscribe, IVPN or Tor Project — each button opens that
+  provider's own sign-in page in a tab. Your credentials never pass through
+  LarpBrowser. Download a **WireGuard config** from the provider (Mullvad,
+  Proton, IVPN and Windscribe offer them) and import it in the VPN Center
+  (name it, paste or pick the `.conf`, **Connect** — Windows shows a UAC
+  prompt for `wg /installtunnelservice`, Linux uses `pkexec wg-quick`).
+  Requires WireGuard installed on the machine. Multiple profiles can be saved.
+- **Tor onion mode:** routes every tab through Tor (`socks5://127.0.0.1:9050`,
+  3-relay onion routing). Websites and IP-logger links (e.g. Grabify) only see
+  the Tor exit IP, DNS resolves through Tor, and the WebRTC shield blocks UDP
+  leaks. The panel has a one-click **Copy Tor install command** (Mint:
+  `sudo apt install tor`), an official-download button, and a **Check my IP**
+  readout plus IP/DNS leak-test links.
+- **System VPN mode:** follows whatever OS tunnel is up (WireGuard, OpenVPN…).
+- **OPSEC mode** (one switch): Tor routing + tracker blocking + WebRTC shield +
+  uniform Tor-Browser-style user-agent + Referer/forwarded-IP header stripping
+  + optional clear-all-data-on-quit. Fingerprint signals still vary by hardware
+  (GPU/canvas/fonts) — treat this as strong browser-level OPSEC, not a
+  guarantee; for maximum anonymity use Tor Browser itself.
+- Kill-switch note: in proxy/Tor modes, if the proxy dies, web traffic fails
+  closed (no direct fallback) inside LarpBrowser.
+
+## Updates
+
+On launch LarpBrowser checks GitHub Releases for a newer version. If one
+exists, a banner appears at the top of the browser: **Update now** (opens the
+release page) or **Later** (dismisses that version; re-check anytime in
+Settings → Updates → Check for updates).
+
 ## Develop
 
 ```bash
