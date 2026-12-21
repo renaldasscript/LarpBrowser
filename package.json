@@ -1,0 +1,46 @@
+{
+  "name": "larpbrowser",
+  "productName": "LarpBrowser",
+  "version": "1.0.0",
+  "description": "LarpBrowser — a lightweight, privacy-focused, super-customisable Chromium browser for Windows and Linux",
+  "main": "src/main.js",
+  "license": "MIT",
+  "author": { "name": "LarpBrowser contributors" },
+  "homepage": "https://github.com/renaldasscript/LarpBrowser",
+  "repository": { "type": "git", "url": "https://github.com/renaldasscript/LarpBrowser.git" },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --linux --win",
+    "dist:linux": "electron-builder --linux",
+    "dist:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "org.larpbrowser.app",
+    "productName": "LarpBrowser",
+    "files": ["src/**/*", "assets/**/*", "package.json"],
+    "asarUnpack": ["assets/**"],
+    "directories": { "output": "dist" },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": ["deb", "AppImage"],
+      "category": "Network;WebBrowser"
+    },
+    "win": {
+      "icon": "assets/icon.png",
+      "target": ["nsis"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "deb": { "artifactName": "${productName}-${version}.${arch}.deb" },
+    "appImage": { "artifactName": "${productName}-${version}.${arch}.AppImage" }
+  }
+}

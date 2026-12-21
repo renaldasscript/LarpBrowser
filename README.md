@@ -1,0 +1,144 @@
+# LarpBrowser
+
+A lightweight, privacy-focused, **super-customisable** Chromium browser for
+**Windows and Linux (Mint / any distro)**. Electron (real Chromium) underneath,
+a hand-built vanilla UI on top — no framework between you and the pixels.
+
+Loading screen: the bundled animated logo (`assets/logo.gif`) in a splash
+window on every launch. Replace it with any GIF URL in Settings.
+
+## Install — one command
+
+First replace `renaldasscript` below with your GitHub username (see
+[Put it on GitHub](#put-it-on-github), step 1). After you cut a release tag,
+the one-liners work as-is.
+
+### Linux Mint / Ubuntu / any distro (bash)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/renaldasscript/LarpBrowser/main/install.sh | bash
+```
+
+Detects `apt` / `dnf` / `pacman` / `zypper` / `apk`, installs the `.deb` on
+Debian-family systems (AppImage elsewhere), and falls back to building from
+source if no release asset exists yet. The terminal shows the ASCII logo and
+`downloading the dependencies...` while it works.
+
+Overrides: `LARP_REPO=owner/repo LARP_VERSION=1.0.0 ./install.sh`
+
+### Windows — PowerShell
+
+```powershell
+irm https://raw.githubusercontent.com/renaldasscript/LarpBrowser/main/install.ps1 | iex
+```
+
+Installs the NSIS setup from the latest release silently, or builds from
+source (via winget-installed Git/Node) if no release exists yet. Same ASCII
+logo banner first.
+
+### Windows — CMD
+
+```bat
+curl -fsSL https://raw.githubusercontent.com/renaldasscript/LarpBrowser/main/install.bat -o %TEMP%\larp-install.bat && %TEMP%\larp-install.bat
+```
+
+Manual options: the `LarpBrowser-Setup-<version>.exe` from
+[Releases](../../releases), `sudo apt install ./LarpBrowser-1.0.0.amd64.deb`,
+or the AppImage (`chmod +x … && ./LarpBrowser-*.AppImage`; Mint 22 may need
+`sudo apt install libfuse2t64`).
+
+## Sign in with Google / Microsoft / GitHub / Apple
+
+Click the avatar button (top right):
+
+- **Continue with Google / Microsoft / GitHub / Apple** opens that provider's
+  real sign-in page in a new tab — sign in there and those accounts work
+  normally inside LarpBrowser (sites, YouTube, Gmail web, etc.).
+- Save your display name/email to personalize the avatar and profile.
+
+Honest limits: a Chrome profile (passwords, history, extensions) **cannot** be
+imported — Chrome encrypts that data per-machine and Google blocks OAuth in
+embedded webviews. Nobody can honestly offer that; signing in site-by-site
+in the tabs above is the real equivalent.
+
+## Super-customisable — edit anything
+
+Settings (gear button, or `Ctrl+,`) — every change applies live and persists:
+
+- **Appearance:** dark/light, accent, background, toolbar colour, text colour,
+  corner radius, font size, font preset *or your own font stack*, density.
+- **Layout:** bookmark bar, home/profile/shield buttons on or off.
+- **Loading screen:** on/off, 0–5 s duration, **any GIF/PNG/JPG URL** as the
+  splash (default: `assets/logo.gif`).
+- **Search & home:** DuckDuckGo/Google/Bing/Brave/Startpage/custom URL, home page.
+- **Custom CSS** injected into the browser UI, **custom JS** for the UI, and
+  optional **page JS** run inside every website.
+- **Full config as JSON:** view/edit it raw, **download `larpbrowser-config.json`**,
+  **import** a config file, or reset everything to defaults.
+- Everything also lives in plain files in this repo: CSS variables in
+  `src/ui/style.css`, tracker list + shortcuts in `src/main.js`, defaults in
+  `src/ui/renderer.js`.
+
+## Privacy built in
+
+- No telemetry — the app sends nothing anywhere by itself.
+- Ad/tracker blocking (editable host list), HTTPS-first upgrading, WebRTC leak shield.
+- Proxy routing: **System/VPN** (rides your WireGuard/OpenVPN OS tunnel) or a
+  manual SOCKS5/HTTP proxy (e.g. Tor `socks5://127.0.0.1:9050`).
+- Encrypted bookmark vault: AES-256-GCM, PBKDF2-SHA256 (250k rounds).
+- One-click clear of cookies/cache/site data.
+
+## Develop
+
+```bash
+git clone https://github.com/renaldasscript/LarpBrowser.git
+cd LarpBrowser
+npm install
+npm start
+npm run dist:linux   # or dist:win on Windows
+```
+
+## Put it on GitHub
+
+1. Replace `renaldasscript` with your GitHub username in: `package.json` (`homepage`,
+   `repository.url`), `install.sh` (`REPO` default), `install.ps1`, `install.bat`,
+   this README, and `CONTRIBUTING.md`.
+2. Push:
+
+```bash
+git init
+git add .
+git commit -m "LarpBrowser: initial release"
+gh repo create LarpBrowser --public --source=. --push
+# or: git remote add origin git@github.com:renaldasscript/LarpBrowser.git && git push -u origin main
+```
+
+3. Cut a release — GitHub Actions builds the Windows `.exe`, Linux `.deb` and
+   AppImage and attaches them to the release:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Now the one-liners above install it on any machine.
+
+## Layout
+
+```
+assets/logo.gif            loading-screen artwork (+ icon.png)
+src/main.js                splash + main window, sessions, proxy, blocker, IPC
+src/preload.js             window.larp bridge
+src/ui/splash.html         loading screen (animated GIF + progress bar)
+src/ui/index.html          browser chrome, sign-in modal, settings/customizer
+src/ui/style.css           theme variables — the look lives here
+src/ui/renderer.js         tabs, bookmarks/vault, profile, all customization
+install.sh / install.ps1 / install.bat   one-command installers (ASCII logo banner)
+scripts/ascii-logo.txt     the terminal ASCII logo, reusable
+.github/workflows/release.yml            Windows + Linux release builds
+```
+
+## License
+
+MIT — see `LICENSE`. The bundled `assets/logo.gif` is maintainer-requested
+artwork; swap in your own before any commercial redistribution.

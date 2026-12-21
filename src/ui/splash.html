@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http: file:; style-src 'self' 'unsafe-inline'"/>
+<title>LarpBrowser</title>
+<style>
+  html,body{margin:0;height:100%;background:#0f1116;color:#e8eaf0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;overflow:hidden}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
+  img{width:260px;height:260px;object-fit:contain}
+  h1{margin:0;font-size:22px;letter-spacing:.5px}
+  p{margin:0;color:#8b93a7;font-size:12px}
+  .bar{width:220px;height:4px;border-radius:99px;background:#232936;overflow:hidden}
+  .fill{height:100%;width:0;background:#5aa2ff;animation:loadms linear forwards}
+  @keyframes loadms{from{width:0}to{width:100%}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <img id="logo" alt="LarpBrowser"/>
+    <h1>LarpBrowser</h1>
+    <div class="bar"><div id="fill" class="fill"></div></div>
+    <p>Loading…</p>
+  </div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const img = q.get('img') || '';
+  document.getElementById('logo').src = img;
+  const ms = Math.max(300, Math.min(5000, Number(q.get('ms')) || 2200));
+  document.getElementById('fill').style.animationDuration = ms + 'ms';
+</script>
+</body>
+</html>

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: file:; font-src 'self' data:; script-src 'self'"/>
+  <title>LarpBrowser</title>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body data-density="comfortable">
+<header id="chrome">
+  <div id="titlebar">
+    <div class="brand"><img id="brand-logo" alt=""/><span>LarpBrowser</span></div>
+    <div id="tabstrip"></div>
+    <button id="tab-new" title="New tab (Ctrl+T)">+</button>
+    <div class="wincontrols">
+      <button id="win-min" class="winbtn" title="Minimize">–</button>
+      <button id="win-max" class="winbtn" title="Maximize">□</button>
+      <button id="win-close" class="winbtn danger" title="Close">×</button>
+    </div>
+  </div>
+  <div id="toolbar">
+    <div class="navgroup">
+      <button id="nav-back" class="iconbtn" title="Back (Alt+Left)">‹</button>
+      <button id="nav-forward" class="iconbtn" title="Forward (Alt+Right)">›</button>
+      <button id="nav-reload" class="iconbtn" title="Reload (Ctrl+R)">⟳</button>
+      <button id="nav-home" class="iconbtn" title="Home">⌂</button>
+    </div>
+    <div id="omnibox-wrap">
+      <span id="shield" class="shield" title="Tracker blocking: on">◆</span>
+      <input id="omnibox" type="text" spellcheck="false" placeholder="Search or enter an address"/>
+      <button id="bookmark-star" class="iconbtn" title="Bookmark this page">☆</button>
+    </div>
+    <button id="profile-btn" class="avatar" title="Sign in">?</button>
+    <button id="btn-settings" class="iconbtn" title="Settings (Ctrl+,)">☰</button>
+  </div>
+  <div id="bookmarkbar" class="hidden"></div>
+</header>
+
+<main id="views">
+  <section id="newtab">
+    <div class="nt-inner">
+      <img id="nt-logo-img" class="nt-logo-img" alt="LarpBrowser"/>
+      <h1 class="nt-logo">LarpBrowser</h1>
+      <form id="nt-form"><input id="nt-search" type="text" placeholder="Search the web…" spellcheck="false" autocomplete="off"/></form>
+      <form id="nt-unlock" class="nt-unlock hidden">
+        <span>Bookmarks are locked</span>
+        <input id="nt-unlock-pass" type="password" placeholder="Passphrase" autocomplete="off"/>
+        <button type="submit" class="btn inline">Unlock</button>
+      </form>
+      <div id="nt-bookmarks" class="nt-bookmarks"></div>
+      <p class="nt-hint">Ctrl+T new tab · Ctrl+L address bar · Ctrl+W close tab · Ctrl+, settings · F12 devtools</p>
+    </div>
+  </section>
+</main>
+
+<div id="scrim"></div>
+
+<!-- SIGN IN -->
+<div id="signin" class="modal hidden">
+  <div class="modal-card">
+    <div class="panel-head"><h2>Sign in</h2><button id="signin-close" class="iconbtn">×</button></div>
+    <p class="fineprint" id="profile-status">Not signed in. Pick a provider — it opens in a new tab. After you sign in there, save your name/email here to personalize LarpBrowser. Chrome profiles/passwords can't be imported directly (Chrome encrypts them and Google blocks embedded OAuth), but your Google/Microsoft/GitHub account works normally inside the browser tabs.</p>
+    <div class="provider-grid">
+      <button class="btn provider-btn" data-provider="Google" data-url="https://accounts.google.com/">Sign in with Google</button>
+      <button class="btn provider-btn" data-provider="Microsoft" data-url="https://login.microsoftonline.com/">Sign in with Microsoft</button>
+      <button class="btn provider-btn" data-provider="GitHub" data-url="https://github.com/login">Sign in with GitHub</button>
+      <button class="btn provider-btn" data-provider="Apple" data-url="https://appleid.apple.com/">Sign in with Apple</button>
+    </div>
+    <label class="lbl">Display name<input id="profile-name" class="field" type="text" placeholder="Your name"/></label>
+    <label class="lbl">Email<input id="profile-email" class="field" type="email" placeholder="you@example.com"/></label>
+    <button id="signin-save" class="btn primary">Save profile</button>
+    <button id="signin-signout" class="btn danger">Sign out (clear local profile)</button>
+  </div>
+</div>
+
+<!-- SETTINGS / CUSTOMIZE -->
+<aside id="settings">
+  <div class="panel-head"><h2>Customize LarpBrowser</h2><button id="settings-close" class="iconbtn">×</button></div>
+  <div class="panel-body">
+
+    <section class="setting"><h3>Appearance — edit everything</h3>
+      <label class="row"><span>Theme</span><select id="set-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+      <label class="row"><span>Accent</span><input id="set-accent" type="color"/></label>
+      <label class="row"><span>Background</span><input id="set-bg" type="color"/></label>
+      <label class="row"><span>Toolbar / tabs bar</span><input id="set-chrome-bg" type="color"/></label>
+      <label class="row"><span>Text colour</span><input id="set-text" type="color"/></label>
+      <label class="row"><span>Corner radius (<span id="radius-out">10</span>px)</span><input id="set-radius" type="range" min="0" max="24"/></label>
+      <label class="row"><span>Font size (<span id="fontsize-out">13</span>px)</span><input id="set-fontsize" type="range" min="11" max="18"/></label>
+      <label class="row"><span>Font</span><select id="set-font">
+        <option value="system">System (recommended)</option><option value="mono">Monospace</option><option value="serif">Serif</option><option value="rounded">Rounded</option>
+      </select></label>
+      <label class="row"><span>Custom font stack</span><input id="set-font-custom" type="text" placeholder="'Segoe UI', sans-serif"/></label>
+      <label class="row"><span>Density</span><select id="set-density"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+    </section>
+
+    <section class="setting"><h3>Layout</h3>
+      <label class="row"><span>Bookmark bar</span><input id="set-bookmarkbar" type="checkbox"/></label>
+      <label class="row"><span>Home button</span><input id="set-show-home" type="checkbox"/></label>
+      <label class="row"><span>Profile button</span><input id="set-show-profile" type="checkbox"/></label>
+      <label class="row"><span>Privacy shield</span><input id="set-show-shield" type="checkbox"/></label>
+    </section>
+
+    <section class="setting"><h3>Loading screen (splash)</h3>
+      <label class="row"><span>Show splash on launch</span><input id="set-splash-enabled" type="checkbox"/></label>
+      <label class="row"><span>Duration (<span id="splashms-out">2200</span>ms)</span><input id="set-splash-ms" type="range" min="0" max="5000" step="100"/></label>
+      <label class="row"><span>Image URL (GIF/PNG/JPG)</span><input id="set-splash-url" type="text" placeholder="Leave blank = bundled logo.gif"/></label>
+      <div class="splash-preview"><img id="splash-preview" alt="Splash preview"/></div>
+      <p class="fineprint">Default is assets/logo.gif. Paste any GIF URL to use your own loading animation. Applies next launch.</p>
+    </section>
+
+    <section class="setting"><h3>Search &amp; home</h3>
+      <label class="row"><span>Search engine</span><select id="set-search">
+        <option value="duckduckgo">DuckDuckGo</option><option value="google">Google</option><option value="bing">Bing</option>
+        <option value="brave">Brave Search</option><option value="startpage">Startpage</option><option value="custom">Custom</option>
+      </select></label>
+      <label class="row"><span>Custom search URL</span><input id="set-custom-search" type="text" placeholder="https://example.com/?q="/></label>
+      <label class="row"><span>Home page</span><input id="set-home" type="text" placeholder="https://duckduckgo.com"/></label>
+    </section>
+
+    <section class="setting"><h3>Privacy &amp; connection</h3>
+      <label class="row"><span>Block ads &amp; trackers</span><input id="set-block" type="checkbox"/></label>
+      <label class="row"><span>HTTPS-first</span><input id="set-https-first" type="checkbox"/></label>
+      <label class="row"><span>WebRTC leak shield</span><input id="set-webrtc" type="checkbox"/></label>
+      <label class="row"><span>Route traffic</span><select id="set-proxy-mode">
+        <option value="system">System / VPN</option><option value="direct">Direct</option><option value="manual">Proxy</option>
+      </select></label>
+      <label class="row"><span>Proxy address</span><input id="set-proxy-rules" type="text" placeholder="socks5://127.0.0.1:9050"/></label>
+      <p class="fineprint">System/VPN follows your OS tunnel (WireGuard, OpenVPN, Proton, Mullvad). Proxy mode suits Tor or any SOCKS5/HTTP proxy.</p>
+    </section>
+
+    <section class="setting"><h3>Custom CSS &amp; JavaScript</h3>
+      <label class="lbl">CSS injected into the LarpBrowser UI<textarea id="set-custom-css" class="code" spellcheck="false" placeholder="/* e.g. #toolbar{background:#000} */"></textarea></label>
+      <label class="lbl">JavaScript run in the LarpBrowser UI<textarea id="set-custom-js" class="code" spellcheck="false" placeholder="// your own JS for this browser chrome"></textarea></label>
+      <label class="row"><span>Also run page JS on every website</span><input id="set-run-page-js" type="checkbox"/></label>
+      <label class="lbl">Page JS (runs inside pages if enabled above)<textarea id="set-page-js" class="code" spellcheck="false" placeholder="// e.g. document.documentElement.style.background='#111'"></textarea></label>
+      <p class="fineprint">Only paste code you wrote or trust. This is your browser — you own it.</p>
+    </section>
+
+    <section class="setting"><h3>Bookmark vault (encrypted)</h3>
+      <div id="vault-setup">
+        <p class="fineprint">AES-256-GCM + PBKDF2-SHA256. Ciphertext only on disk.</p>
+        <input id="vault-pass" type="password" class="field" placeholder="Passphrase" autocomplete="new-password"/>
+        <input id="vault-pass2" type="password" class="field" placeholder="Confirm passphrase" autocomplete="new-password"/>
+        <button id="vault-enable" class="btn">Encrypt bookmarks</button>
+      </div>
+      <div id="vault-locked" class="hidden">
+        <p class="fineprint" id="vault-status">Bookmarks encrypted and locked.</p>
+        <input id="vault-unlock-pass" type="password" class="field" placeholder="Passphrase"/>
+        <button id="vault-unlock" class="btn">Unlock</button>
+        <button id="vault-disable" class="btn danger">Remove encryption</button>
+      </div>
+    </section>
+
+    <section class="setting"><h3>Full config — import / export / edit raw JSON</h3>
+      <textarea id="set-config-json" class="code tall" spellcheck="false"></textarea>
+      <button id="btn-apply-config" class="btn primary">Apply JSON above</button>
+      <button id="btn-export-config" class="btn">Download config.json</button>
+      <label class="btn filebtn">Import config.json<input id="import-config-file" type="file" accept=".json,application/json"hidden/></label>
+      <button id="btn-reset-all" class="btn danger">Reset EVERYTHING to defaults</button>
+      <button id="clear-data" class="btn danger">Clear browsing data</button>
+    </section>
+
+    <p class="fineprint">LarpBrowser 1.0.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+  </div>
+</aside>
+
+<div id="toasts"></div>
+<script src="renderer.js"></script>
+</body>
+</html>

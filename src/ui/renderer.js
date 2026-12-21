@@ -1,0 +1,621 @@
+'use strict';
+
+const DEFAULT_LOGO = '../../assets/logo.gif';
+
+const DEFAULT_SETTINGS = {
+  theme: 'dark', accent: '#5aa2ff', bg: '', chromeBg: '', textColor: '',
+  radius: 10, fontSize: 13, font: 'system', fontCustom: '', density: 'comfortable',
+  searchEngine: 'duckduckgo', customSearch: '', homePage: 'https://duckduckgo.com',
+  blockTrackers: true, showBookmarkBar: false, showHome: true, showProfile: true, showShield: true,
+  proxyMode: 'system', proxyRules: 'socks5://127.0.0.1:9050',
+  webrtcGuard: true, httpsFirst: true,
+  splashEnabled: true, splashDurationMs: 2200, splashUrl: '',
+  customCss: '', customJs: '', runPageJs: false, pageJs: '',
+};
+
+const SEARCH_ENGINES = {
+  duckduckgo: 'https://duckduckgo.com/?q=',
+  google: 'https://www.google.com/search?q=',
+  bing: 'https://www.bing.com/search?q=',
+  brave: 'https://search.brave.com/search?q=',
+  startpage: 'https://www.startpage.com/sp/search?query=',
+};
+const FONT_PRESETS = {
+  system: "system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,Cantarell,sans-serif",
+  mono: "ui-monospace,'Cascadia Mono',Consolas,'DejaVu Sans Mono',monospace",
+  serif: "Georgia,'Times New Roman',serif",
+  rounded: "'Segoe UI Rounded','Trebuchet MS',system-ui,sans-serif",
+};
+
+const $ = (id) => document.getElementById(id);
+const el = {};
+['tabstrip','tab-new','views','newtab','nt-search','nt-form','nt-bookmarks','nt-logo-img','nt-unlock','nt-unlock-pass',
+ 'omnibox','nav-back','nav-forward','nav-reload','nav-home','shield','bookmark-star','profile-btn','brand-logo',
+ 'btn-settings','settings','settings-close','scrim','bookmarkbar','toasts','win-min','win-max','win-close',
+ 'signin','signin-close','profile-status','profile-name','profile-email','signin-save','signin-signout',
+ 'set-theme','set-accent','set-bg','set-chrome-bg','set-text','set-radius','radius-out','set-fontsize','fontsize-out',
+ 'set-font','set-font-custom','set-density','set-bookmarkbar','set-show-home','set-show-profile','set-show-shield',
+ 'set-splash-enabled','set-splash-ms','splashms-out','set-splash-url','splash-preview',
+ 'set-search','set-custom-search','set-home','set-block','set-https-first','set-webrtc','set-proxy-mode','set-proxy-rules',
+ 'set-custom-css','set-custom-js','set-run-page-js','set-page-js',
+ 'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
+ 'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
+].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
+
+function loadJSON(key, fallback, oldKey) {
+  let parsed = null;
+  try { parsed = JSON.parse(localStorage.getItem(key)); } catch { parsed = null; }
+  if (parsed == null && oldKey) {
+    try { parsed = JSON.parse(localStorage.getItem(oldKey)); } catch { parsed = null; }
+  }
+  if (Array.isArray(fallback)) return Array.isArray(parsed) ? parsed : fallback;
+  return { ...fallback, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+}
+function loadStoredVault() {
+  for (const key of ['larp.vault', 'feather.vault']) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(key));
+      if (raw && raw.salt && raw.iv && raw.data) return { salt: raw.salt, iv: raw.iv, data: raw.data, key: null };
+    } catch { /* next */ }
+  }
+  return null;
+}
+
+const storedVault = loadStoredVault();
+const state = {
+  tabs: [], activeId: null,
+  settings: loadJSON('larp.settings', DEFAULT_SETTINGS, 'feather.settings'),
+  bookmarks: storedVault ? [] : loadJSON('larp.bookmarks', [], 'feather.bookmarks'),
+  vault: storedVault,
+  profile: loadJSON('larp.profile', {}, 'feather.profile'),
+};
+if (!state.profile.name && !state.profile.email) state.profile = null;
+
+function saveSettings() { localStorage.setItem('larp.settings', JSON.stringify(state.settings)); }
+function syncToMain() {
+  const s = state.settings;
+  window.larp.syncConfig({
+    blockTrackers: s.blockTrackers, webrtcGuard: s.webrtcGuard,
+    proxyMode: s.proxyMode, proxyRules: s.proxyRules,
+    splashEnabled: s.splashEnabled, splashDurationMs: s.splashDurationMs, splashUrl: s.splashUrl,
+  });
+}
+function logoUrl() { return (state.settings.splashUrl || '').trim() || DEFAULT_LOGO; }
+
+// ---------- vault crypto (AES-256-GCM, PBKDF2-SHA256) ----------
+const encoder = new TextEncoder(); const decoder = new TextDecoder();
+const PBKDF2_ITERATIONS = 250000;
+const toB64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
+const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+async function deriveKey(passphrase, salt) {
+  const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS },
+    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptVault(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(value)));
+  return { iv: toB64(iv), data: toB64(cipher) };
+}
+function persistBookmarks() {
+  if (state.vault) {
+    if (!state.vault.key) return Promise.resolve();
+    return encryptVault(state.vault.key, state.bookmarks).then(({ iv, data }) =>
+      localStorage.setItem('larp.vault', JSON.stringify({ salt: state.vault.salt, iv, data })));
+  }
+  localStorage.setItem('larp.bookmarks', JSON.stringify(state.bookmarks));
+  return Promise.resolve();
+}
+async function enableVault(passphrase) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await deriveKey(passphrase, salt);
+  const { iv, data } = await encryptVault(key, state.bookmarks);
+  localStorage.setItem('larp.vault', JSON.stringify({ salt: toB64(salt), iv, data }));
+  localStorage.removeItem('larp.bookmarks');
+  state.vault = { salt: toB64(salt), iv, data, key };
+}
+async function unlockVault(passphrase) {
+  if (!state.vault) return false;
+  const key = await deriveKey(passphrase, fromB64(state.vault.salt));
+  try {
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(state.vault.iv) }, key, fromB64(state.vault.data));
+    state.bookmarks = JSON.parse(decoder.decode(plain));
+    state.vault.key = key;
+  } catch { return false; }
+  renderVaultUi(); renderBookmarkBar(); renderNewTabBookmarks();
+  return true;
+}
+function disableVault() {
+  if (!state.vault) return;
+  if (!state.vault.key) { showToast('Unlock the vault first', true); return; }
+  localStorage.setItem('larp.bookmarks', JSON.stringify(state.bookmarks));
+  localStorage.removeItem('larp.vault');
+  state.vault = null;
+  renderVaultUi(); renderBookmarkBar(); renderNewTabBookmarks();
+  showToast('Bookmark encryption removed');
+}
+
+// ---------- tabs ----------
+function getTab(id) { return state.tabs.find((t) => t.id === id) || null; }
+function activeTab() { return getTab(state.activeId); }
+function safeUrl(wv) { try { return wv.getURL() || ''; } catch { return ''; } }
+function canGo(wv, dir) { try { return dir === 'back' ? wv.canGoBack() : wv.canGoForward(); } catch { return false; } }
+function tabLabel(tab) {
+  if (tab.title && tab.title !== 'New tab') return tab.title;
+  try { return new URL(tab.url).hostname.replace(/^www\./, '') || 'New tab'; } catch { return 'New tab'; }
+}
+function renderTabs() {
+  el.tabstrip.replaceChildren(...state.tabs.map((tab) => {
+    const node = document.createElement('div');
+    node.className = 'tab' + (tab.id === state.activeId ? ' active' : '') + (tab.loading ? ' loading' : '');
+    const favicon = document.createElement('span');
+    favicon.className = 'tab-favicon';
+    favicon.textContent = tabLabel(tab).trim().charAt(0).toLowerCase();
+    const title = document.createElement('span');
+    title.className = 'tab-title'; title.textContent = tabLabel(tab);
+    const close = document.createElement('button');
+    close.className = 'tab-close'; close.textContent = '×'; close.title = 'Close tab';
+    node.append(favicon, title, close);
+    node.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('.tab-close')) activate(tab.id); });
+    node.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } });
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeTab(tab.id); });
+    return node;
+  }));
+}
+function activate(id) {
+  const tab = getTab(id); if (!tab) return;
+  state.activeId = id;
+  for (const other of state.tabs) if (other.webview) other.webview.classList.toggle('active', other.id === id);
+  const hasPage = Boolean(tab.webview);
+  el.newtab.classList.toggle('hidden', hasPage);
+  el.omnibox.value = hasPage ? safeUrl(tab.webview) || tab.url || '' : '';
+  updateNavState(); updateStar(); renderTabs();
+  if (hasPage) { try { tab.webview.focus(); } catch { /* not ready */ } } else { el.ntSearch.focus(); }
+}
+function updateNavState() {
+  const tab = activeTab(); const wv = tab ? tab.webview : null;
+  el.navBack.disabled = !wv || !canGo(wv, 'back');
+  el.navForward.disabled = !wv || !canGo(wv, 'forward');
+  el.navReload.disabled = !wv;
+  el.bookmarkStar.disabled = !wv;
+}
+function updateStar() {
+  const tab = activeTab(); const url = tab && tab.webview ? safeUrl(tab.webview) : '';
+  const saved = Boolean(url) && state.bookmarks.some((b) => b.url === url);
+  el.bookmarkStar.textContent = saved ? '★' : '☆';
+  el.bookmarkStar.classList.toggle('saved', saved);
+}
+function wireWebview(tab, webview) {
+  const sync = () => {
+    if (tab.id !== state.activeId) return;
+    el.omnibox.value = safeUrl(webview) || tab.url || '';
+    updateNavState(); updateStar();
+  };
+  webview.addEventListener('did-start-loading', () => { tab.loading = true; renderTabs(); });
+  webview.addEventListener('did-stop-loading', () => { tab.loading = false; renderTabs(); sync(); });
+  webview.addEventListener('page-title-updated', (e) => { tab.title = e.title || tab.title; renderTabs(); });
+  webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); });
+  webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); });
+  webview.addEventListener('did-fail-load', (e) => { if (e.errorCode === -3) return; showToast(`Couldn't load: ${e.errorDescription}`, true); });
+  webview.addEventListener('crashed', () => showToast('This tab crashed.', true));
+  webview.addEventListener('enter-html-full-screen', () => document.body.classList.add('page-fullscreen'));
+  webview.addEventListener('leave-html-full-screen', () => document.body.classList.remove('page-fullscreen'));
+  webview.addEventListener('dom-ready', () => {
+    if (state.settings.runPageJs && state.settings.pageJs) {
+      try { const p = webview.executeJavaScript(state.settings.pageJs); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+    }
+  });
+}
+function createWebview(tab, url) {
+  const webview = document.createElement('webview');
+  webview.className = 'webview';
+  webview.setAttribute('allowpopups', '');
+  webview.setAttribute('src', url);
+  el.views.appendChild(webview);
+  tab.webview = webview;
+  wireWebview(tab, webview);
+  return webview;
+}
+function openInTab(tab, url) {
+  tab.url = url;
+  if (!tab.webview) createWebview(tab, url);
+  else {
+    try { const p = tab.webview.loadURL(url); if (p && p.catch) p.catch(() => {}); }
+    catch { tab.webview.setAttribute('src', url); }
+  }
+  activate(tab.id);
+}
+function createTab(url) {
+  const tab = { id: crypto.randomUUID(), title: 'New tab', url: '', loading: false, webview: null };
+  state.tabs.push(tab);
+  if (url) openInTab(tab, url); else activate(tab.id);
+  renderTabs();
+  return tab;
+}
+function closeTab(id) {
+  const index = state.tabs.findIndex((t) => t.id === id); if (index === -1) return;
+  const [tab] = state.tabs.splice(index, 1);
+  if (tab.webview) tab.webview.remove();
+  if (state.activeId === id) {
+    const next = state.tabs[index] || state.tabs[index - 1] || null;
+    if (next) activate(next.id); else createTab();
+  } else renderTabs();
+}
+function cycleTab(dir) {
+  if (state.tabs.length < 2) return;
+  const i = state.tabs.findIndex((t) => t.id === state.activeId);
+  activate(state.tabs[(i + dir + state.tabs.length) % state.tabs.length].id);
+}
+
+// ---------- navigation ----------
+function searchUrl(q) {
+  const e = state.settings.searchEngine;
+  const base = e === 'custom' ? state.settings.customSearch || SEARCH_ENGINES.duckduckgo : SEARCH_ENGINES[e] || SEARCH_ENGINES.duckduckgo;
+  return base + encodeURIComponent(q);
+}
+function upgradeToHttps(url) {
+  if (!state.settings.httpsFirst || !/^http:\/\//i.test(url)) return url;
+  try {
+    const p = new URL(url);
+    if (p.hostname === 'localhost' || p.hostname === '127.0.0.1' || p.hostname.endsWith('.local')) return url;
+    p.protocol = 'https:'; return p.toString();
+  } catch { return url; }
+}
+function resolveInput(raw) {
+  const text = String(raw || '').trim(); if (!text) return '';
+  if (/^(https?|file|about|data):/i.test(text)) return upgradeToHttps(text);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([/?#]|$)/i.test(text)) return `http://${text}`;
+  const looksLikeHost = !/\s/.test(text) && (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(text) || /^www\./i.test(text));
+  if (looksLikeHost) return `https://${text}`;
+  return searchUrl(text);
+}
+function go(input) { const t = activeTab(); const url = resolveInput(input); if (!t || !url) return; openInTab(t, url); }
+function goBack() { const wv = activeTab() && activeTab().webview; if (wv && canGo(wv, 'back')) wv.goBack(); }
+function goForward() { const wv = activeTab() && activeTab().webview; if (wv && canGo(wv, 'forward')) wv.goForward(); }
+function reloadActive(hard) {
+  const t = activeTab(); if (!t || !t.webview) return;
+  try { if (t.loading) t.webview.stop(); else if (hard) t.webview.reloadIgnoringCache(); else t.webview.reload(); } catch { /* not ready */ }
+}
+
+// ---------- bookmarks ----------
+function toggleBookmark() {
+  if (state.vault && !state.vault.key) { showToast('Unlock your bookmarks first', true); return; }
+  const tab = activeTab(); if (!tab || !tab.webview) return;
+  const url = safeUrl(tab.webview); if (!url) return;
+  const i = state.bookmarks.findIndex((b) => b.url === url); const removed = i >= 0;
+  if (removed) state.bookmarks.splice(i, 1);
+  else {
+    let title = tab.title;
+    if (!title || title === 'New tab') { try { title = new URL(url).hostname; } catch { title = url; } }
+    state.bookmarks.push({ url, title });
+  }
+  void persistBookmarks(); updateStar(); renderBookmarkBar(); renderNewTabBookmarks();
+  showToast(removed ? 'Bookmark removed' : 'Bookmarked');
+}
+function renderBookmarkBar() {
+  el.bookmarkbar.classList.toggle('hidden', !state.settings.showBookmarkBar);
+  if (state.vault && !state.vault.key) {
+    const chip = document.createElement('span'); chip.className = 'bookmark'; chip.textContent = 'Bookmarks locked';
+    el.bookmarkbar.replaceChildren(chip); return;
+  }
+  el.bookmarkbar.replaceChildren(...state.bookmarks.map((b) => {
+    const n = document.createElement('button'); n.className = 'bookmark';
+    n.textContent = b.title || b.url; n.title = b.url;
+    n.addEventListener('click', () => go(b.url));
+    n.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); createTab(b.url); } });
+    return n;
+  }));
+}
+function renderNewTabBookmarks() {
+  el.ntBookmarks.replaceChildren(...state.bookmarks.slice(0, 12).map((b) => {
+    const tile = document.createElement('button'); tile.className = 'nt-tile'; tile.title = b.url;
+    const name = document.createElement('span'); name.className = 'nt-tile-name'; name.textContent = b.title || b.url;
+    const host = document.createElement('span'); host.className = 'nt-tile-host';
+    try { host.textContent = new URL(b.url).hostname; } catch { host.textContent = ''; }
+    tile.append(name, host);
+    tile.addEventListener('click', () => go(b.url));
+    return tile;
+  }));
+  if (!state.bookmarks.length && !(state.vault && !state.vault.key)) {
+    const hint = document.createElement('p'); hint.className = 'nt-empty'; hint.textContent = 'Bookmarks you save show up here.';
+    el.ntBookmarks.append(hint);
+  }
+}
+
+// ---------- profile / sign-in ----------
+function renderProfile() {
+  const p = state.profile;
+  if (p && (p.name || p.email)) {
+    const initials = (p.name || p.email).trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+    el.profileBtn.textContent = initials || '•';
+    el.profileBtn.title = `Signed in${p.provider ? ' with ' + p.provider : ''}: ${p.name || p.email}`;
+    el.profileStatus.textContent = `Signed in${p.provider ? ' via ' + p.provider : ''} as ${p.name ? p.name + ' ' : ''}${p.email || ''}. Provider sign-in pages open in tabs; your local profile only personalizes LarpBrowser.`;
+  } else {
+    el.profileBtn.textContent = '?';
+    el.profileBtn.title = 'Sign in';
+  }
+}
+function openSignin() {
+  if (state.profile) { el.profileName.value = state.profile.name || ''; el.profileEmail.value = state.profile.email || ''; }
+  renderProfile();
+  el.signin.classList.remove('hidden');
+}
+function closeSignin() { el.signin.classList.add('hidden'); }
+
+// ---------- settings ----------
+let customCssStyle = null;
+function ensureCustomCss() {
+  if (!customCssStyle) { customCssStyle = document.createElement('style'); customCssStyle.id = 'custom-css'; document.head.append(customCssStyle); }
+  customCssStyle.textContent = state.settings.customCss || '';
+}
+function applySettings() {
+  const s = state.settings; const root = document.documentElement.style;
+  document.documentElement.dataset.theme = s.theme;
+  root.setProperty('--accent', s.accent);
+  if (s.bg) root.setProperty('--bg', s.bg); else root.removeProperty('--bg');
+  if (s.chromeBg) root.setProperty('--bg-chrome', s.chromeBg); else root.removeProperty('--bg-chrome');
+  if (s.textColor) root.setProperty('--text', s.textColor); else root.removeProperty('--text');
+  root.setProperty('--radius', `${Number(s.radius) || 10}px`);
+  root.setProperty('--fontsize', `${Number(s.fontSize) || 13}px`);
+  root.setProperty('--font', (s.fontCustom || '').trim() || FONT_PRESETS[s.font] || FONT_PRESETS.system);
+  document.body.dataset.density = s.density;
+  const logo = logoUrl();
+  el.ntLogoImg.src = logo; el.brandLogo.src = logo; el.splashPreview.src = logo;
+  el.navHome.style.display = s.showHome ? '' : 'none';
+  el.profileBtn.style.display = s.showProfile ? '' : 'none';
+  el.shield.style.display = s.showShield ? '' : 'none';
+  el.shield.classList.toggle('off', !s.blockTrackers);
+  el.shield.title = s.blockTrackers ? 'Tracker blocking: on' : 'Tracker blocking: off';
+  ensureCustomCss();
+  renderBookmarkBar();
+  syncSettingsInputs();
+  syncToMain();
+}
+function syncSettingsInputs() {
+  const s = state.settings;
+  el.setTheme.value = s.theme; el.setAccent.value = s.accent;
+  el.setBg.value = s.bg || '#0f1116'; el.setChromeBg.value = s.chromeBg || '#12151c'; el.setText.value = s.textColor || '#e8eaf0';
+  el.setRadius.value = s.radius; el.radiusOut.textContent = s.radius;
+  el.setFontsize.value = s.fontSize; el.fontsizeOut.textContent = s.fontSize;
+  el.setFont.value = s.font; el.setFontCustom.value = s.fontCustom || '';
+  el.setDensity.value = s.density;
+  el.setBookmarkbar.checked = s.showBookmarkBar; el.setShowHome.checked = s.showHome;
+  el.setShowProfile.checked = s.showProfile; el.setShowShield.checked = s.showShield;
+  el.setSplashEnabled.checked = s.splashEnabled; el.setSplashMs.value = s.splashDurationMs; el.splashmsOut.textContent = s.splashDurationMs;
+  el.setSplashUrl.value = s.splashUrl || '';
+  el.setSearch.value = s.searchEngine; el.setCustomSearch.value = s.customSearch;
+  el.setCustomSearch.disabled = s.searchEngine !== 'custom';
+  el.setHome.value = s.homePage;
+  el.setBlock.checked = s.blockTrackers; el.setHttpsFirst.checked = s.httpsFirst; el.setWebrtc.checked = s.webrtcGuard;
+  el.setProxyMode.value = s.proxyMode; el.setProxyRules.value = s.proxyRules; el.setProxyRules.disabled = s.proxyMode !== 'manual';
+  el.setCustomCss.value = s.customCss || ''; el.setCustomJs.value = s.customJs || '';
+  el.setRunPageJs.checked = s.runPageJs; el.setPageJs.value = s.pageJs || '';
+  el.setConfigJson.value = JSON.stringify(s, null, 2);
+}
+function updateSetting(key, value) {
+  state.settings[key] = value;
+  saveSettings(); applySettings();
+  if (key === 'blockTrackers') window.larp.setBlocker(Boolean(value));
+  if (key === 'webrtcGuard') window.larp.setWebRtc(Boolean(value));
+  if (key === 'proxyMode' || key === 'proxyRules') window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+}
+function runCustomJs() {
+  const code = state.settings.customJs;
+  if (!code || !code.trim()) return;
+  // The browser owner's own code, run in their own browser UI.
+  try { new Function(code)(); } catch (err) { showToast(`Custom JS error: ${err.message}`, true); }
+}
+function toggleSettings(force) {
+  const open = typeof force === 'boolean' ? force : !el.settings.classList.contains('open');
+  el.settings.classList.toggle('open', open);
+  el.scrim.classList.toggle('visible', open);
+  el.views.classList.toggle('covered', open);
+  if (open) el.setConfigJson.value = JSON.stringify(state.settings, null, 2);
+}
+
+// ---------- vault UI ----------
+function renderVaultUi() {
+  const has = Boolean(state.vault); const unlocked = has && Boolean(state.vault.key);
+  el.vaultSetup.classList.toggle('hidden', has);
+  el.vaultLocked.classList.toggle('hidden', !has);
+  if (has) {
+    el.vaultStatus.textContent = unlocked ? 'Bookmarks encrypted and unlocked for this session.' : 'Bookmarks are encrypted and locked.';
+    el.vaultDisable.disabled = !unlocked;
+  }
+  const locked = has && !unlocked;
+  el.ntUnlock.classList.toggle('hidden', !locked);
+  el.ntBookmarks.classList.toggle('hidden', locked);
+}
+
+// ---------- toasts ----------
+function showToast(message, isError) {
+  const n = document.createElement('div');
+  n.className = 'toast' + (isError ? ' error' : ''); n.textContent = message;
+  el.toasts.append(n);
+  setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 250); }, 3500);
+}
+
+// ---------- events ----------
+el.tabNew.addEventListener('click', () => createTab());
+el.navBack.addEventListener('click', goBack);
+el.navForward.addEventListener('click', goForward);
+el.navReload.addEventListener('click', () => reloadActive(false));
+el.navHome.addEventListener('click', () => go(state.settings.homePage));
+el.bookmarkStar.addEventListener('click', toggleBookmark);
+el.btnSettings.addEventListener('click', () => toggleSettings());
+el.settingsClose.addEventListener('click', () => toggleSettings(false));
+el.scrim.addEventListener('click', () => toggleSettings(false));
+el.shield.addEventListener('click', () => updateSetting('blockTrackers', !state.settings.blockTrackers));
+el.profileBtn.addEventListener('click', openSignin);
+el.signinClose.addEventListener('click', closeSignin);
+el.signin.addEventListener('click', (e) => { if (e.target === el.signin) closeSignin(); });
+document.querySelectorAll('.provider-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const provider = btn.dataset.provider; const url = btn.dataset.url;
+    try { localStorage.setItem('larp.pendingProvider', provider); } catch { /* ignore */ }
+    createTab(url);
+    closeSignin();
+    showToast(`Opening ${provider} sign-in in a new tab`);
+  });
+});
+el.signinSave.addEventListener('click', () => {
+  const name = el.profileName.value.trim(); const email = el.profileEmail.value.trim();
+  if (!name && !email) { showToast('Enter a name or email', true); return; }
+  let provider = '';
+  try { provider = localStorage.getItem('larp.pendingProvider') || ''; } catch { /* ignore */ }
+  state.profile = { name, email, provider: provider || undefined };
+  localStorage.setItem('larp.profile', JSON.stringify(state.profile));
+  renderProfile(); closeSignin();
+  showToast(`Signed in${provider ? ' with ' + provider : ''}`);
+});
+el.signinSignout.addEventListener('click', () => {
+  state.profile = null;
+  localStorage.removeItem('larp.profile'); localStorage.removeItem('larp.pendingProvider');
+  el.profileName.value = ''; el.profileEmail.value = '';
+  renderProfile(); closeSignin();
+  showToast('Local profile cleared');
+});
+el.omnibox.addEventListener('focus', () => el.omnibox.select());
+el.omnibox.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); go(el.omnibox.value); el.omnibox.blur(); }
+  else if (e.key === 'Escape') { e.preventDefault(); const t = activeTab(); el.omnibox.value = t && t.webview ? safeUrl(t.webview) : ''; el.omnibox.blur(); }
+});
+el.ntForm.addEventListener('submit', (e) => { e.preventDefault(); go(el.ntSearch.value); el.ntSearch.value = ''; });
+el.winMin.addEventListener('click', () => window.larp.minimize());
+el.winMax.addEventListener('click', () => window.larp.maximize());
+el.winClose.addEventListener('click', () => window.larp.close());
+
+el.setTheme.addEventListener('change', () => updateSetting('theme', el.setTheme.value));
+el.setAccent.addEventListener('input', () => updateSetting('accent', el.setAccent.value));
+el.setBg.addEventListener('input', () => updateSetting('bg', el.setBg.value));
+el.setChromeBg.addEventListener('input', () => updateSetting('chromeBg', el.setChromeBg.value));
+el.setText.addEventListener('input', () => updateSetting('textColor', el.setText.value));
+el.setRadius.addEventListener('input', () => updateSetting('radius', Number(el.setRadius.value)));
+el.setFontsize.addEventListener('input', () => updateSetting('fontSize', Number(el.setFontsize.value)));
+el.setFont.addEventListener('change', () => updateSetting('font', el.setFont.value));
+el.setFontCustom.addEventListener('change', () => updateSetting('fontCustom', el.setFontCustom.value));
+el.setDensity.addEventListener('change', () => updateSetting('density', el.setDensity.value));
+el.setBookmarkbar.addEventListener('change', () => updateSetting('showBookmarkBar', el.setBookmarkbar.checked));
+el.setShowHome.addEventListener('change', () => updateSetting('showHome', el.setShowHome.checked));
+el.setShowProfile.addEventListener('change', () => updateSetting('showProfile', el.setShowProfile.checked));
+el.setShowShield.addEventListener('change', () => updateSetting('showShield', el.setShowShield.checked));
+el.setSplashEnabled.addEventListener('change', () => updateSetting('splashEnabled', el.setSplashEnabled.checked));
+el.setSplashMs.addEventListener('input', () => updateSetting('splashDurationMs', Number(el.setSplashMs.value)));
+el.setSplashUrl.addEventListener('change', () => updateSetting('splashUrl', el.setSplashUrl.value.trim()));
+el.setSearch.addEventListener('change', () => updateSetting('searchEngine', el.setSearch.value));
+el.setCustomSearch.addEventListener('change', () => updateSetting('customSearch', el.setCustomSearch.value.trim()));
+el.setHome.addEventListener('change', () => updateSetting('homePage', el.setHome.value.trim() || DEFAULT_SETTINGS.homePage));
+el.setBlock.addEventListener('change', () => updateSetting('blockTrackers', el.setBlock.checked));
+el.setHttpsFirst.addEventListener('change', () => updateSetting('httpsFirst', el.setHttpsFirst.checked));
+el.setWebrtc.addEventListener('change', () => updateSetting('webrtcGuard', el.setWebrtc.checked));
+el.setProxyMode.addEventListener('change', () => updateSetting('proxyMode', el.setProxyMode.value));
+el.setProxyRules.addEventListener('change', () => updateSetting('proxyRules', el.setProxyRules.value.trim()));
+el.setCustomCss.addEventListener('change', () => updateSetting('customCss', el.setCustomCss.value));
+el.setCustomJs.addEventListener('change', () => { updateSetting('customJs', el.setCustomJs.value); runCustomJs(); });
+el.setRunPageJs.addEventListener('change', () => updateSetting('runPageJs', el.setRunPageJs.checked));
+el.setPageJs.addEventListener('change', () => updateSetting('pageJs', el.setPageJs.value));
+
+el.btnApplyConfig.addEventListener('click', () => {
+  try {
+    const parsed = JSON.parse(el.setConfigJson.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Config must be a JSON object');
+    state.settings = { ...DEFAULT_SETTINGS, ...parsed };
+    saveSettings(); applySettings();
+    window.larp.setBlocker(state.settings.blockTrackers);
+    window.larp.setWebRtc(state.settings.webrtcGuard);
+    window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+    showToast('Config applied');
+  } catch (err) { showToast(`Invalid JSON: ${err.message}`, true); }
+});
+el.btnExportConfig.addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(state.settings, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'larpbrowser-config.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+el.importConfigFile.addEventListener('change', async () => {
+  const file = el.importConfigFile.files && el.importConfigFile.files[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Config must be a JSON object');
+    state.settings = { ...DEFAULT_SETTINGS, ...parsed };
+    saveSettings(); applySettings();
+    showToast('Config imported');
+  } catch (err) { showToast(`Import failed: ${err.message}`, true); }
+  el.importConfigFile.value = '';
+});
+el.btnResetAll.addEventListener('click', () => {
+  if (!confirm('Reset ALL settings (appearance, splash, CSS/JS, search, privacy) to defaults? Bookmarks and your profile are kept.')) return;
+  state.settings = { ...DEFAULT_SETTINGS };
+  saveSettings(); applySettings();
+  window.larp.setBlocker(true); window.larp.setWebRtc(true); window.larp.setProxy({ mode: 'system', rules: '' });
+  showToast('Settings reset to defaults');
+});
+el.vaultEnable.addEventListener('click', async () => {
+  const pass = el.vaultPass.value;
+  if (pass.length < 8) { showToast('Use at least 8 characters', true); return; }
+  if (pass !== el.vaultPass2.value) { showToast('Passphrases do not match', true); return; }
+  await enableVault(pass);
+  el.vaultPass.value = ''; el.vaultPass2.value = '';
+  renderVaultUi(); renderBookmarkBar(); renderNewTabBookmarks();
+  showToast('Bookmarks encrypted');
+});
+el.vaultUnlock.addEventListener('click', async () => {
+  const ok = await unlockVault(el.vaultUnlockPass.value);
+  el.vaultUnlockPass.value = '';
+  showToast(ok ? 'Bookmarks unlocked' : 'Wrong passphrase', !ok);
+});
+el.vaultDisable.addEventListener('click', disableVault);
+el.ntUnlock.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const ok = await unlockVault(el.ntUnlockPass.value);
+  el.ntUnlockPass.value = '';
+  showToast(ok ? 'Bookmarks unlocked' : 'Wrong passphrase', !ok);
+});
+el.clearData.addEventListener('click', async () => {
+  if (!confirm('Clear cookies, cache and site data for all browsing?')) return;
+  await window.larp.clearData();
+  showToast('Browsing data cleared');
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && el.settings.classList.contains('open')) toggleSettings(false);
+});
+window.larp.onShortcut((action) => {
+  switch (action) {
+    case 'new-tab': createTab(); break;
+    case 'close-tab': if (state.activeId) closeTab(state.activeId); break;
+    case 'focus-address': el.omnibox.focus(); el.omnibox.select(); break;
+    case 'reload': reloadActive(false); break;
+    case 'hard-reload': reloadActive(true); break;
+    case 'back': goBack(); break;
+    case 'forward': goForward(); break;
+    case 'next-tab': cycleTab(1); break;
+    case 'prev-tab': cycleTab(-1); break;
+    case 'settings': toggleSettings(); break;
+    case 'devtools': { const wv = activeTab() && activeTab().webview; try { if (wv) wv.openDevTools(); } catch { /* not ready */ } break; }
+  }
+});
+window.larp.onOpenTab((url) => createTab(url));
+window.larp.onDownload((data) => {
+  if (data.state === 'start') showToast(`Downloading ${data.name}`);
+  else if (data.state === 'completed') showToast(`Downloaded ${data.name}`);
+  else showToast(`Download failed: ${data.name}`, true);
+});
+window.larp.onWindowState((maximized) => {
+  el.winMax.textContent = maximized ? '❐' : '□';
+  el.winMax.title = maximized ? 'Restore' : 'Maximize';
+});
+
+// ---------- boot ----------
+applySettings();
+renderProfile();
+renderNewTabBookmarks();
+renderVaultUi();
+createTab();
+window.larp.setBlocker(state.settings.blockTrackers);
+window.larp.setWebRtc(state.settings.webrtcGuard);
+window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+runCustomJs();
