@@ -5,27 +5,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http: file:; style-src 'self' 'unsafe-inline'"/>
 <title>LarpBrowser</title>
 <style>
-  html,body{margin:0;height:100%;background:#0f1116;color:#e8eaf0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;overflow:hidden}
-  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px}
-  img{width:260px;height:260px;object-fit:contain}
-  h1{margin:0;font-size:22px;letter-spacing:.5px}
-  p{margin:0;color:#8b93a7;font-size:12px}
-  .bar{width:220px;height:4px;border-radius:99px;background:#232936;overflow:hidden}
-  .fill{height:100%;width:0;background:#5aa2ff;animation:loadms linear forwards}
+  html,body{margin:0;height:100%;color:#eef1f8;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;overflow:hidden;
+    background:radial-gradient(560px 380px at 50% 32%,rgba(90,162,255,.22),transparent 65%),radial-gradient(700px 500px at 85% 110%,rgba(90,162,255,.10),transparent 60%),#0d1017}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px}
+  .logo-ring{width:238px;height:238px;border-radius:50%;display:grid;place-items:center;
+    background:radial-gradient(circle at 50% 42%,rgba(90,162,255,.18),rgba(90,162,255,.03) 62%,transparent 72%);
+    border:1px solid rgba(255,255,255,.07);box-shadow:0 0 60px rgba(90,162,255,.22),inset 0 0 40px rgba(255,255,255,.03)}
+  img{width:196px;height:196px;object-fit:contain;filter:drop-shadow(0 16px 34px rgba(90,162,255,.35));animation:float 2.6s ease-in-out infinite}
+  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+  h1{margin:2px 0 0;font-size:27px;font-weight:800;letter-spacing:-.6px;
+    background:linear-gradient(115deg,#eef1f8 25%,#5aa2ff 80%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  p{margin:0;color:#8f99b0;font-size:12px;letter-spacing:.6px;text-transform:uppercase}
+  .bar{width:232px;height:5px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.4)}
+  .fill{height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#3b82f6,#5aa2ff,#9cc4ff);box-shadow:0 0 14px rgba(90,162,255,.8);animation:loadms linear forwards}
   @keyframes loadms{from{width:0}to{width:100%}}
 </style>
 </head>
 <body>
   <div class="wrap">
-    <img id="logo" alt="LarpBrowser"/>
+    <div class="logo-ring"><img id="logo" alt="LarpBrowser"/></div>
     <h1>LarpBrowser</h1>
     <div class="bar"><div id="fill" class="fill"></div></div>
-    <p>Loading…</p>
+    <p>Loading</p>
   </div>
 <script>
   const q = new URLSearchParams(location.search);
-  const img = q.get('img') || '';
-  document.getElementById('logo').src = img;
+  document.getElementById('logo').src = q.get('img') || '';
   const ms = Math.max(300, Math.min(5000, Number(q.get('ms')) || 2200));
   document.getElementById('fill').style.animationDuration = ms + 'ms';
 </script>
