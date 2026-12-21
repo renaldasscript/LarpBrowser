@@ -150,6 +150,24 @@ What actually runs:
 native messaging, and isolated-world content scripts (scripts run in the page
 world). Only install extensions you trust — content scripts run with the page.
 
+## Lean process model
+
+- **3 processes idle, not 4+** — the GPU merges into the main process and
+  background services that only burn RAM (translate, media router, occlusion
+  math, background networking) are switched off. Every Chromium browser runs
+  helper processes by design — that's the sandbox — but LarpBrowser runs the
+  smallest set that still renders and stays stable (`--single-process` was
+  tested and crashes; this combo doesn't).
+- **Nothing outlives the window** — closing the app tears down every process;
+  a 2-second force-exit guard makes sure a stuck child can never linger in
+  Task Manager.
+- **One instance** — launching again focuses the running window instead of
+  doubling the process tree.
+- **Standalone `.exe`** — `LarpBrowser-Setup-*.exe` installs with one click;
+  `LarpBrowser-*-portable.exe` is a single self-contained file you can run
+  from anywhere (it unpacks to temp on first run of each session — the
+  installed version opens faster).
+
 ## VPN & onion routing (super OPSEC)
 
 Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):

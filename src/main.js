@@ -19,6 +19,28 @@ protocol.registerSchemesAsPrivileged([
 
 app.setName('LarpBrowser');
 
+// Lean process model — verified empirically: --single-process crashes Electron
+// with webviews, but merging the GPU into the main process holds at 3
+// processes (main+gpu, renderer, network) instead of 4, and these background
+// services burn RAM without ever touching browsing.
+app.commandLine.appendSwitch('in-process-gpu');
+app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,CalculateNativeWinOcclusion,OptimizationHints,InterestFeedContentSuggestions,BackgroundNetworking');
+
+// One instance only: a second launch focuses the running window instead of
+// spawning a whole second process tree.
+const isPrimaryInstance = app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
+
 const EXT_PRELOAD = path.join(__dirname, 'extpreload.js');
 
 // Small built-in tracker list. Extend freely; this is not a full ad blocker.
@@ -1448,6 +1470,7 @@ app.on('web-contents-created', (event, contents) => {
 });
 
 app.whenReady().then(() => {
+  if (!isPrimaryInstance) return;
   Menu.setApplicationMenu(null);
   setupSession();
   // Any .crx that reaches the browser (store button, direct link) installs
@@ -1511,3 +1534,9 @@ app.on('before-quit', (event) => {
   }
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// Last resort: if anything (a stuck child, a hung extension background) keeps
+// the event loop alive after quit, force the process down so no helper ever
+// outlives the window.
+app.on('quit', () => {
+  setTimeout(() => { try { app.exit(0); } catch { /* already gone */ } }, 2000);
+});
