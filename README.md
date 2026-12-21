@@ -103,9 +103,13 @@ Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
 - **Tor onion mode:** routes every tab through Tor (`socks5://127.0.0.1:9050`,
   3-relay onion routing). Websites and IP-logger links (e.g. Grabify) only see
   the Tor exit IP, DNS resolves through Tor, and the WebRTC shield blocks UDP
-  leaks. The panel has a one-click **Copy Tor install command** (Mint:
-  `sudo apt install tor`), an official-download button, and a **Check my IP**
-  readout plus IP/DNS leak-test links.
+  leaks. The panel has **Start Tor automatically** (finds a `tor` binary on
+  PATH — e.g. after `sudo apt install tor` on Mint — or a bundled one), a
+  one-click **Copy Tor install command**, an official-download button, and a
+  **Check my IP** readout plus IP/DNS leak-test links. If Tor/proxy isn't
+  reachable, LarpBrowser probes it first and stays on Direct with a clear
+  warning instead of breaking every page with `ERR_PROXY_CONNECTION_FAILED`;
+  failed loads also get a branded error card with Retry / Turn-off-proxy.
 - **System VPN mode:** follows whatever OS tunnel is up (WireGuard, OpenVPN…).
 - **OPSEC mode** (one switch): Tor routing + tracker blocking + WebRTC shield +
   uniform Tor-Browser-style user-agent + Referer/forwarded-IP header stripping
