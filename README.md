@@ -154,12 +154,18 @@ world). Only install extensions you trust — content scripts run with the page.
 
 ## Lean process model
 
-- **3 processes idle, not 4+** — the GPU merges into the main process and
-  background services that only burn RAM (translate, media router, occlusion
-  math, background networking) are switched off. Every Chromium browser runs
-  helper processes by design — that's the sandbox — but LarpBrowser runs the
-  smallest set that still renders and stays stable (`--single-process` was
-  tested and crashes; this combo doesn't).
+- **3 processes idle, not 4+** — on Windows the GPU merges into the main
+  process (on Linux it keeps its own process, since a driver hang there would
+  take the whole app down with it) and background services that only burn RAM
+  (translate, media router, occlusion math, background networking) are
+  switched off. Every Chromium browser runs helper processes by design —
+  that's the sandbox — but LarpBrowser runs the smallest set that still
+  renders and stays stable (`--single-process` was tested and crashes; this
+  combo doesn't).
+- **Boots anywhere** — if a launch dies before the window opens (root shell,
+  WSL, container, odd GPU driver), the next launch detects it and retries
+  with the sandbox disabled and the GPU isolated, then returns to normal mode
+  once a boot succeeds.
 - **Nothing outlives the window** — closing the app tears down every process;
   a 2-second force-exit guard makes sure a stuck child can never linger in
   Task Manager.

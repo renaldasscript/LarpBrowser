@@ -21,10 +21,27 @@ app.setName('LarpBrowser');
 
 // Lean process model — verified empirically: --single-process crashes Electron
 // with webviews, but merging the GPU into the main process holds at 3
-// processes (main+gpu, renderer, network) instead of 4, and these background
-// services burn RAM without ever touching browsing.
-app.commandLine.appendSwitch('in-process-gpu');
-app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,CalculateNativeWinOcclusion,OptimizationHints,InterestFeedContentSuggestions,BackgroundNetworking');
+// processes (main+gpu, renderer, network) instead of 4. Kept OFF on Linux:
+// a GPU driver wedge in-process takes the whole app down — on Linux that
+// shows as a window that opens and instantly closes — and the separate GPU
+// process is the isolation there.
+//
+// Boot self-recovery: a marker is written before startup and removed the
+// moment the window is up. A launch that FINDS a fresh marker knows the
+// previous run died before the window ever existed — sandbox or GPU init
+// killed it — so this run starts with --no-sandbox and without
+// in-process-gpu (the two known causes) and stays in that mode until one
+// boot completes. Covers root shells, WSL, containers and odd drivers
+// without penalizing a healthy desktop.
+const bootMarker = path.join(app.getPath('temp'), 'larpbrowser-boot.marker');
+let bootRecovery = false;
+try {
+  if (fs.existsSync(bootMarker)) {
+    const age = Date.now() - fs.statSync(bootMarker).mtimeMs;
+    if (age > 0 && age < 300000) bootRecovery = true;
+    fs.unlinkSync(bootMarker);
+  }
+} catch { /* marker is best-effort */ }
 
 // One instance only: a second launch focuses the running window instead of
 // spawning a whole second process tree.
@@ -32,6 +49,18 @@ const isPrimaryInstance = app.requestSingleInstanceLock();
 if (!isPrimaryInstance) {
   app.quit();
 } else {
+  try { fs.writeFileSync(bootMarker, String(Date.now())); } catch { /* best-effort */ }
+  if (bootRecovery) {
+    app.commandLine.appendSwitch('no-sandbox');
+    console.error('[larp] previous launch died before the window opened — retrying with sandbox disabled and the GPU in its own process');
+  } else if (process.platform !== 'linux') {
+    app.commandLine.appendSwitch('in-process-gpu');
+  }
+  app.commandLine.appendSwitch('disable-features', 'Translate,MediaRouter,CalculateNativeWinOcclusion,OptimizationHints,InterestFeedContentSuggestions,BackgroundNetworking');
+  // Diagnostics: any helper or renderer death is named on stderr so a
+  // terminal run shows WHY the app went down instead of a silent exit.
+  app.on('render-process-gone', (_e, _w, d) => console.error('[larp] renderer gone:', d && d.reason, d && d.exitCode));
+  app.on('child-process-gone', (_e, d) => console.error('[larp] helper gone:', d && d.type, d && d.reason, d && d.exitCode));
   app.on('second-instance', () => {
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
@@ -1250,6 +1279,9 @@ function createWindow() {
   const reveal = () => {
     if (revealed) return;
     revealed = true;
+    // Window painted = boot succeeded; clear the recovery marker so the
+    // next launch runs in normal (sandboxed, lean-GPU) mode.
+    try { fs.unlinkSync(bootMarker); } catch { /* already gone */ }
     if (splashWin && !splashWin.isDestroyed()) splashWin.close();
     splashWin = null;
     if (win && !win.isDestroyed()) { win.show(); win.focus(); }
@@ -1663,7 +1695,10 @@ app.whenReady().then(() => {
   // from larp-ext:// pages are touched.
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     try {
-      const origin = (details.requestHeaders && details.requestHeaders.Origin) || '';
+      // Header names reach us in wire case, not a guaranteed 'Origin' key.
+      let origin = '';
+      const rh = details.requestHeaders || {};
+      for (const k of Object.keys(rh)) if (k.toLowerCase() === 'origin') { origin = rh[k]; break; }
       if (/^larp-ext:\/\//i.test(origin)) {
         const headers = new Map((details.responseHeaders || []).map((h) => [String(h.name).toLowerCase(), h.value]));
         headers.set('access-control-allow-origin', origin);
