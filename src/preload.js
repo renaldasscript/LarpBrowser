@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.2.2';
+let version = '1.2.3';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('larp', {
   proxyProbe: (rules) => ipcRenderer.invoke('proxy-probe', rules),
   torStart: () => ipcRenderer.invoke('tor-start'),
   torStop: () => ipcRenderer.invoke('tor-stop'),
+  applyUpdate: () => ipcRenderer.invoke('apply-update'),
+  onUpdateProgress: on('update-progress'),
   syncConfig: (cfg) => ipcRenderer.send('sync-config', cfg),
   clearData: () => ipcRenderer.invoke('clear-data'),
   onShortcut: on('shortcut'),

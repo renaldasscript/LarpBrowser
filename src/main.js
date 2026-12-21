@@ -6,6 +6,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
+const https = require('node:https');
 
 app.setName('LarpBrowser');
 
@@ -132,6 +133,123 @@ async function torStart() {
 function torStop() {
   if (torChild) { try { torChild.kill(); } catch { /* gone */ } torChild = null; return { ok: true, output: 'Tor process stopped.' }; }
   return { ok: false, output: 'No Tor process was started by LarpBrowser (a system Tor service keeps running).' };
+}
+// ---------- one-click auto update ----------
+function httpsGetJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'LarpBrowser', Accept: 'application/vnd.github+json' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume(); resolve(httpsGetJson(res.headers.location)); return;
+      }
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode} from ${url}`)); return; }
+      let data = ''; let size = 0;
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; size += chunk.length; if (size > 10 * 1024 * 1024) req.destroy(new Error('Response too large')); });
+      res.on('end', () => { try { resolve(JSON.parse(data)); } catch (err) { reject(err); } });
+    });
+    req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('Request timed out')));
+  });
+}
+function downloadFile(url, dest, onProgress) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'LarpBrowser' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume(); resolve(downloadFile(res.headers.location, dest, onProgress)); return;
+      }
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`HTTP ${res.statusCode} downloading update`)); return; }
+      const total = Number(res.headers['content-length']) || 0;
+      let received = 0; let lastSent = 0;
+      const out = fs.createWriteStream(dest);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (now - lastSent > 250) { lastSent = now; onProgress(total ? Math.floor((received / total) * 100) : null); }
+      });
+      res.pipe(out);
+      out.on('finish', () => { onProgress(100); resolve(dest); });
+      out.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(120000, () => req.destroy(new Error('Download timed out')));
+  });
+}
+function pickUpdateAsset(release) {
+  const assets = (release && release.assets) || [];
+  const byName = (re) => assets.find((a) => re.test(a.name));
+  if (process.platform === 'win32') {
+    if (/portable/i.test(process.execPath)) return byName(/portable\.exe$/i) || byName(/Setup.*\.exe$/i);
+    return byName(/Setup.*\.exe$/i) || byName(/portable\.exe$/i) || byName(/\.exe$/i);
+  }
+  if (process.platform === 'linux') {
+    if (process.env.APPIMAGE) return byName(/\.AppImage$/i) || byName(/\.deb$/i);
+    return byName(/\.deb$/i) || byName(/\.AppImage$/i);
+  }
+  return byName(/\.dmg$/i) || byName(/\.zip$/i) || null;
+}
+function sendUpdateProgress(payload) {
+  if (win && !win.isDestroyed()) win.webContents.send('update-progress', payload);
+}
+async function applyUpdate() {
+  try {
+    sendUpdateProgress({ state: 'downloading', percent: 0 });
+    const release = await httpsGetJson('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest');
+    const asset = pickUpdateAsset(release);
+    if (!asset) return { ok: false, output: 'No downloadable update asset for this platform in the latest release.' };
+    const dir = path.join(app.getPath('userData'), 'updates');
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, asset.name);
+    await downloadFile(asset.browser_download_url, dest, (percent) => sendUpdateProgress({ state: 'downloading', percent, name: asset.name }));
+    sendUpdateProgress({ state: 'installing', name: asset.name });
+
+    const quitSoon = () => setTimeout(() => app.quit(), 600);
+    if (process.platform === 'win32') {
+      const q = (p) => `'${String(p).replace(/'/g, "''")}'`;
+      let script;
+      if (/portable\.exe$/i.test(asset.name)) {
+        script = [
+          'Start-Sleep -Seconds 2',
+          `Copy-Item -LiteralPath ${q(dest)} -Destination ${q(process.execPath)} -Force`,
+          `Start-Process -FilePath ${q(process.execPath)}`,
+        ].join('\r\n');
+      } else {
+        const installedExe = /portable/i.test(process.execPath)
+          ? path.join(app.getPath('home'), 'AppData', 'Local', 'Programs', 'LarpBrowser', 'LarpBrowser.exe')
+          : process.execPath;
+        script = [
+          'Start-Sleep -Seconds 2',
+          `Start-Process -FilePath ${q(dest)} -ArgumentList '/S' -Wait`,
+          `if (Test-Path -LiteralPath ${q(installedExe)}) { Start-Process -FilePath ${q(installedExe)} }`,
+        ].join('\r\n');
+      }
+      const helper = path.join(dir, 'apply-update.ps1');
+      fs.writeFileSync(helper, script);
+      const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helper], { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      quitSoon();
+      return { ok: true, output: `Updating to ${release.tag_name} (${asset.name})… LarpBrowser will close and reopen.` };
+    }
+    if (process.platform === 'linux' && process.env.APPIMAGE) {
+      const helper = path.join(dir, 'apply-update.sh');
+      const q = (p) => `'${String(p).replace(/'/g, `'\\''`)}'`;
+      fs.writeFileSync(helper, ['sleep 2', `cp ${q(dest)} ${q(process.env.APPIMAGE)}`, `chmod +x ${q(process.env.APPIMAGE)}`, `nohup ${q(process.env.APPIMAGE)} >/dev/null 2>&1 &`].join('\n'));
+      const child = spawn('bash', [helper], { detached: true, stdio: 'ignore' });
+      child.unref();
+      quitSoon();
+      return { ok: true, output: `Updating to ${release.tag_name}… LarpBrowser will close and reopen.` };
+    }
+    if (process.platform === 'linux') {
+      const r = await runCommand('pkexec', ['apt-get', 'install', '-y', dest], 240000);
+      if (!r.ok) return { ok: false, output: `Install failed: ${r.output}` };
+      const child = spawn(process.execPath, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+      quitSoon();
+      return { ok: true, output: `Updated to ${release.tag_name}. Relaunching…` };
+    }
+    return { ok: false, output: 'Automatic updating is supported on Windows and Linux. Download the update from the Releases page.' };
+  } catch (err) {
+    return { ok: false, output: String(err && err.message ? err.message : err) };
+  }
 }
 async function applyProxy(config) {
   const mode = PROXY_MODES.has(config.proxyMode) ? config.proxyMode : 'system';
@@ -356,6 +474,7 @@ function registerIpc() {
   ipcMain.handle('proxy-probe', async (e, rules) => probeProxy(typeof rules === 'string' ? rules : '', 1500));
   ipcMain.handle('tor-start', async () => torStart());
   ipcMain.handle('tor-stop', async () => torStop());
+  ipcMain.handle('apply-update', async () => applyUpdate());
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();

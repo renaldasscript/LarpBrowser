@@ -121,10 +121,16 @@ Click the **VPN pill** in the toolbar (shows `No VPN` / `VPN` / `Tor`):
 
 ## Updates
 
-On launch LarpBrowser checks GitHub Releases for a newer version. If one
-exists, a banner appears at the top of the browser: **Update now** (opens the
-release page) or **Later** (dismisses that version; re-check anytime in
-Settings → Updates → Check for updates).
+On launch (and every 5 minutes / on window focus) LarpBrowser checks GitHub
+Releases. The **pill at the top right** always shows the real state:
+`✓ Up to date` when current, or a pink `Old version — click to update` when a
+newer release exists. Clicking it (or **Update now** in the banner) downloads
+the right asset for your platform, installs it, closes LarpBrowser and
+reopens the updated version (Windows: silent Setup install, or portable
+self-replace; Linux: `.deb` via pkexec, or AppImage self-replace). **Later**
+dismisses the banner for that version — the pill keeps showing the update is
+pending. Manual re-check: Settings → Updates → Check for updates. (Versions
+≤1.2.0 had a CSP bug blocking this check; update to 1.2.1+ manually once.)
 
 ## Develop
 

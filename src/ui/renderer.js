@@ -49,6 +49,7 @@ const el = {};
  'todo-form','todo-input','todo-list','nt-note','nt-quote','nt-quote-author',
  'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
  'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
+ 'update-pill','update-pill-label',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -727,6 +728,28 @@ function wgOutput(text) { el.wgOutput.textContent = text; }
 
 // ---------- updates ----------
 let pendingUpdate = null; // { tag, url }
+let updateState = 'checking'; // checking | uptodate | available | failed | downloading
+let lastUpdateCheckAt = 0;
+function setUpdatePill(label, cls, title) {
+  if (!el.updatePill || !el.updatePillLabel) return;
+  el.updatePill.className = `update-pill ${cls}`;
+  el.updatePillLabel.textContent = label;
+  el.updatePill.title = title || label;
+}
+async function startUpdate() {
+  if (updateState === 'downloading') return;
+  if (!pendingUpdate) { await checkForUpdates(true); if (!pendingUpdate) return; }
+  updateState = 'downloading';
+  el.updateBanner.classList.add('hidden');
+  setUpdatePill('Downloading update…', 'downloading', 'Downloading the latest LarpBrowser release…');
+  const r = await window.larp.applyUpdate();
+  if (!r.ok) {
+    updateState = 'available';
+    setUpdatePill('Old version — click to update', 'avail', `LarpBrowser ${pendingUpdate.tag} is available. Click to try again.`);
+    el.updateStatus.textContent = r.output || 'Update failed.';
+    showToast(`Update failed: ${r.output || 'unknown error'}`, true);
+  }
+}
 function parseVersion(v) { return String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0); }
 function isNewer(a, b) {
   const pa = parseVersion(a); const pb = parseVersion(b);
@@ -736,6 +759,8 @@ function isNewer(a, b) {
   return false;
 }
 async function checkForUpdates(manual, isRetry) {
+  lastUpdateCheckAt = Date.now();
+  if (updateState !== 'downloading') { updateState = 'checking'; setUpdatePill('Checking…', 'checking', 'Checking GitHub Releases for a newer LarpBrowser…'); }
   if (manual) { el.updateStatus.textContent = 'Checking GitHub Releases…'; }
   try {
     const res = await fetch('https://api.github.com/repos/renaldasscript/LarpBrowser/releases/latest', {
@@ -745,18 +770,28 @@ async function checkForUpdates(manual, isRetry) {
     const rel = await res.json();
     const tag = rel.tag_name || '';
     if (!tag || !isNewer(tag, window.larp.version)) {
+      updateState = 'uptodate';
+      pendingUpdate = null;
+      el.updateBanner.classList.add('hidden');
+      setUpdatePill('✓ Up to date', 'ok', `You are up to date (LarpBrowser ${window.larp.version}). Click to check again.`);
       if (manual) { el.updateStatus.textContent = `You're up to date (LarpBrowser ${window.larp.version}).`; showToast('LarpBrowser is up to date'); }
       return;
     }
     let dismissed = '';
     try { dismissed = localStorage.getItem('larp.updateDismissedVersion') || ''; } catch { /* ignore */ }
     pendingUpdate = { tag, url: rel.html_url };
+    updateState = 'available';
+    setUpdatePill('Old version — click to update', 'avail', `You are on an old version (LarpBrowser ${window.larp.version}). ${tag} is available — click to download, install and reopen updated.`);
     if (manual || dismissed !== tag) {
       el.updateText.textContent = `Update available: LarpBrowser ${tag} (you have ${window.larp.version}).`;
       el.updateBanner.classList.remove('hidden');
     }
-    if (manual) el.updateStatus.textContent = `Update available: ${tag} — use the banner at the top of the browser.`;
+    if (manual) el.updateStatus.textContent = `Update available: ${tag} — click the pink pill (top right) or “Update now” in the banner.`;
   } catch (err) {
+    if (updateState !== 'downloading') {
+      updateState = 'failed';
+      setUpdatePill('Update check failed', 'failed', `Update check failed: ${err.message}. Click to retry.`);
+    }
     if (manual) { el.updateStatus.textContent = `Update check failed: ${err.message}`; showToast(`Update check failed: ${err.message}`, true); }
     else if (!isRetry) setTimeout(() => checkForUpdates(false, true), 3000);
   }
@@ -881,9 +916,18 @@ el.wgStatusBtn.addEventListener('click', async () => {
   const r = await window.larp.vpnStatus();
   wgOutput(r.output || 'No WireGuard interfaces reported (wg is not installed or no tunnel is up).');
 });
-el.updateNow.addEventListener('click', () => {
-  if (pendingUpdate) createTab(pendingUpdate.url);
-  el.updateBanner.classList.add('hidden');
+el.updateNow.addEventListener('click', () => { void startUpdate(); });
+el.updatePill.addEventListener('click', () => {
+  if (updateState === 'available') void startUpdate();
+  else if (updateState !== 'downloading') void checkForUpdates(true);
+});
+window.larp.onUpdateProgress((p) => {
+  if (!p) return;
+  if (p.state === 'downloading') {
+    setUpdatePill(p.percent != null ? `Downloading update… ${p.percent}%` : 'Downloading update…', 'downloading', 'Downloading the latest LarpBrowser release…');
+  } else if (p.state === 'installing') {
+    setUpdatePill('Installing… reopening updated', 'downloading', 'Installing the update — LarpBrowser will close and reopen.');
+  }
 });
 el.updateLater.addEventListener('click', () => {
   if (pendingUpdate) {
@@ -1110,6 +1154,10 @@ renderVaultUi();
 createTab();
 renderWgProfiles();
 checkForUpdates(false);
+setInterval(() => { if (updateState !== 'downloading') void checkForUpdates(false); }, 5 * 60 * 1000);
+window.addEventListener('focus', () => {
+  if (updateState !== 'downloading' && Date.now() - lastUpdateCheckAt > 5 * 60 * 1000) void checkForUpdates(false);
+});
 window.larp.setOpsec({
   opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,
   stripReferer: state.settings.stripReferer, opsecClearOnQuit: state.settings.opsecClearOnQuit,
