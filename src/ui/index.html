@@ -45,18 +45,99 @@
 
 <main id="views">
   <section id="newtab">
+    <div class="nt-moon"></div>
+    <svg class="nt-mountains" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0,210 L150,120 L300,180 L460,90 L620,170 L780,110 L940,185 L1100,95 L1260,160 L1440,120 L1440,320 L0,320 Z" fill="rgba(120,140,190,.14)"/>
+      <path d="M0,260 L180,175 L340,235 L520,150 L700,235 L880,165 L1060,245 L1220,180 L1440,240 L1440,320 L0,320 Z" fill="rgba(4,6,12,.88)"/>
+    </svg>
+    <div class="nt-lake"></div>
+    <nav class="nt-rail" aria-label="Dashboard shortcuts">
+      <button id="rail-home" class="rail-btn" title="Home">⌂</button>
+      <button id="rail-bookmarks" class="rail-btn" title="Bookmarks">★</button>
+      <button id="rail-todo" class="rail-btn" title="To-do">✓</button>
+      <button id="rail-vpn" class="rail-btn" title="VPN & onion">◆</button>
+      <button id="rail-settings" class="rail-btn" title="Settings">☰</button>
+    </nav>
     <div class="nt-inner">
-      <img id="nt-logo-img" class="nt-logo-img" alt="LarpBrowser"/>
-      <h1 class="nt-logo">LarpBrowser</h1>
-      <p class="nt-sub">Lightweight &middot; Private &middot; Yours to customise</p>
-      <form id="nt-form"><input id="nt-search" type="text" placeholder="Search the web…" spellcheck="false" autocomplete="off"/></form>
+      <div class="nt-top">
+        <div class="nt-greet">
+          <img id="nt-logo-img" class="nt-logo-img" alt="LarpBrowser"/>
+          <div>
+            <div id="nt-greeting">Good evening</div>
+            <div class="nt-greet-sub">LarpBrowser &middot; private by default</div>
+          </div>
+        </div>
+        <div class="nt-clock-wrap">
+          <div class="nt-clock-row"><span id="nt-clock">--:--</span><span id="nt-ampm"></span></div>
+          <div id="nt-date"></div>
+        </div>
+        <div class="dash-card wx-card" title="Weather loads only when you press refresh">
+          <div class="wx-main"><span class="wx-icon">☾</span><span id="wx-temp">—°</span></div>
+          <div class="wx-desc" id="wx-desc">Press refresh for weather</div>
+          <button id="wx-refresh" class="mini-btn" title="Load weather for your connection's location">↻ Refresh</button>
+        </div>
+      </div>
+
+      <form id="nt-form"><input id="nt-search" type="text" placeholder="Search Google or type a URL" spellcheck="false" autocomplete="off"/></form>
       <form id="nt-unlock" class="nt-unlock hidden">
         <span>Bookmarks are locked</span>
         <input id="nt-unlock-pass" type="password" placeholder="Passphrase" autocomplete="off"/>
         <button type="submit" class="btn inline">Unlock</button>
       </form>
-      <div id="nt-bookmarks" class="nt-bookmarks"></div>
-      <p class="nt-hint">Ctrl+T new tab · Ctrl+L address bar · Ctrl+W close tab · Ctrl+, settings · F12 devtools</p>
+
+      <div class="nt-grid">
+        <section class="dash-card span4" id="bookmarks-card">
+          <header><h4>Bookmarks</h4><span class="dash-sub">saved pages</span></header>
+          <div id="nt-bookmarks" class="nt-bookmarks"></div>
+        </section>
+
+        <section class="dash-card span5">
+          <header><h4>Quick access</h4><span class="dash-sub">frequent sites</span></header>
+          <div class="qa-grid">
+            <button class="qa-tile" data-url="https://www.youtube.com/"><span class="qa-icon" style="--qa:#ff4e45">▶</span><span>YouTube</span></button>
+            <button class="qa-tile" data-url="https://github.com/"><span class="qa-icon" style="--qa:#8b93a7">◆</span><span>GitHub</span></button>
+            <button class="qa-tile" data-url="https://mail.google.com/"><span class="qa-icon" style="--qa:#34a853">M</span><span>Gmail</span></button>
+            <button class="qa-tile" data-url="https://drive.google.com/"><span class="qa-icon" style="--qa:#f9ab00">▲</span><span>Drive</span></button>
+            <button class="qa-tile" data-url="https://duckduckgo.com/"><span class="qa-icon" style="--qa:#de5833">D</span><span>DuckDuckGo</span></button>
+            <button class="qa-tile" data-url="https://chatgpt.com/"><span class="qa-icon" style="--qa:#10a37f">✦</span><span>ChatGPT</span></button>
+            <button class="qa-tile" data-url="https://x.com/"><span class="qa-icon" style="--qa:#e8eaf0">𝕏</span><span>X</span></button>
+            <button class="qa-tile" data-url="https://www.reddit.com/"><span class="qa-icon" style="--qa:#ff5700">R</span><span>Reddit</span></button>
+          </div>
+        </section>
+
+        <section class="dash-card span3" id="todo-card">
+          <header><h4>To Do</h4><span class="dash-sub">this session</span></header>
+          <form id="todo-form"><input id="todo-input" type="text" placeholder="Add a task + Enter" autocomplete="off"/></form>
+          <ul id="todo-list" class="todo-list"></ul>
+        </section>
+
+        <section class="dash-card span3">
+          <header><h4>Notes</h4><span class="dash-sub">auto-saved</span></header>
+          <textarea id="nt-note" placeholder="Write a note…"></textarea>
+        </section>
+
+        <section class="dash-card span3 quote-card">
+          <div class="quote-mark">“</div>
+          <p id="nt-quote"></p>
+          <span id="nt-quote-author"></span>
+        </section>
+
+        <section class="dash-card span4">
+          <header><h4>Recently closed</h4><button id="closed-clear" class="mini-btn">Clear all</button></header>
+          <div id="closed-list" class="closed-list"></div>
+        </section>
+
+        <section class="dash-card span2 focus-card">
+          <header><h4>Focus</h4><span class="dash-sub">25 min</span></header>
+          <div id="focus-time">25:00</div>
+          <div class="btn-row">
+            <button id="focus-toggle" class="btn primary">Start</button>
+            <button id="focus-reset" class="btn">Reset</button>
+          </div>
+        </section>
+      </div>
+
+      <p class="nt-hint">Stay curious · keep learning — Ctrl+T new tab · Ctrl+L address bar · Ctrl+W close tab · Ctrl+, settings · F12 devtools</p>
     </div>
   </section>
 </main>
@@ -107,6 +188,7 @@
     </label>
     <p class="fineprint" id="tor-help">Tor mode routes every tab through the Tor network: 3 layered relays (onion routing), so websites and IP-logger links (e.g. Grabify) only ever see the exit-node IP — never yours. DNS also resolves through Tor, and the WebRTC shield stops UDP leaks around it.</p>
     <div class="btn-row">
+      <button id="tor-start-btn" class="btn primary">Start Tor automatically</button>
       <button id="tor-copy-cmd" class="btn">Copy Tor install command</button>
       <button class="btn open-url-btn" data-url="https://www.torproject.org/download/">Get Tor (official)</button>
     </div>
@@ -242,9 +324,22 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.1.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.2.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
+
+<div id="load-error" class="hidden">
+  <div class="load-error-card">
+    <h3>Couldn't load that page</h3>
+    <p id="load-error-text"></p>
+    <p class="fineprint" id="load-error-hint">If the VPN pill says Tor/proxy, Tor probably isn't running yet — start it from the VPN panel below, then retry.</p>
+    <div class="btn-row">
+      <button id="load-error-retry" class="btn primary">Retry</button>
+      <button id="load-error-direct" class="btn">Turn off Tor/proxy &amp; retry</button>
+      <button id="load-error-dismiss" class="btn">Dismiss</button>
+    </div>
+  </div>
+</div>
 
 <div id="toasts"></div>
 <script src="renderer.js"></script>

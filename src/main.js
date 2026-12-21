@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
+const net = require('node:net');
 
 app.setName('LarpBrowser');
 
@@ -63,6 +64,74 @@ function applyWebRtcToAll() {
     const t = contents.getType();
     if (t === 'window' || t === 'webview') applyWebRtcPolicy(contents);
   }
+}
+function parseProxyEndpoint(rules) {
+  const first = String(rules || '').split(',')[0].trim();
+  try {
+    const u = new URL(first);
+    return { host: u.hostname || '127.0.0.1', port: Number(u.port) || (u.protocol.startsWith('socks') ? 1080 : 8080) };
+  } catch { return { host: '127.0.0.1', port: 9050 }; }
+}
+function probeHost(host, port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ host, port });
+    const done = (ok) => { try { sock.destroy(); } catch { /* closed */ } resolve(ok); };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => done(true));
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+  });
+}
+async function probeProxy(rules, timeoutMs) {
+  const { host, port } = parseProxyEndpoint(rules);
+  const ok = await probeHost(host, port, timeoutMs);
+  return { ok, host, port };
+}
+let torChild = null;
+function trySpawnTor(candidate, dataDir) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(candidate, ['SocksPort', '9050', 'DataDirectory', dataDir], { windowsHide: true }); }
+    catch { resolve(null); return; }
+    const onError = () => resolve(null);
+    child.once('error', onError);
+    child.once('spawn', () => { child.removeListener('error', onError); resolve(child); });
+    child.stdout.on('data', () => {});
+    child.stderr.on('data', () => {});
+  });
+}
+async function torStart() {
+  const rules = 'socks5://127.0.0.1:9050';
+  if ((await probeProxy(rules, 1000)).ok) return { ok: true, output: 'Tor is already reachable on 127.0.0.1:9050.' };
+  const binName = process.platform === 'win32' ? 'tor.exe' : 'tor';
+  const dataDir = path.join(app.getPath('userData'), 'tor-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const candidates = [];
+  if (process.env.TOR_BINARY) candidates.push(process.env.TOR_BINARY);
+  if (process.resourcesPath) candidates.push(path.join(process.resourcesPath, 'tor', binName));
+  candidates.push(path.join(__dirname, '..', 'tor', binName));
+  candidates.push(path.join(path.dirname(process.execPath), 'tor', binName));
+  candidates.push(binName); // PATH (apt/brew installed tor, or expert bundle on PATH)
+  const tried = [];
+  for (const candidate of candidates) {
+    tried.push(candidate);
+    if (candidate.includes(path.sep) && !fs.existsSync(candidate)) continue;
+    const child = await trySpawnTor(candidate, dataDir);
+    if (!child) continue;
+    torChild = child;
+    for (let i = 0; i < 16; i += 1) {
+      await new Promise((r) => setTimeout(r, 500));
+      if ((await probeProxy(rules, 800)).ok) return { ok: true, output: `Tor started via ${candidate} and is listening on 9050.` };
+      if (child.exitCode !== null) break;
+    }
+    try { child.kill(); } catch { /* gone */ }
+    if (torChild === child) torChild = null;
+  }
+  return { ok: false, output: `No working Tor binary found. Tried: ${tried.join(', ')}. Install Tor first (button above copies the command), then try again.` };
+}
+function torStop() {
+  if (torChild) { try { torChild.kill(); } catch { /* gone */ } torChild = null; return { ok: true, output: 'Tor process stopped.' }; }
+  return { ok: false, output: 'No Tor process was started by LarpBrowser (a system Tor service keeps running).' };
 }
 async function applyProxy(config) {
   const mode = PROXY_MODES.has(config.proxyMode) ? config.proxyMode : 'system';
@@ -284,6 +353,9 @@ function registerIpc() {
   ipcMain.handle('vpn-connect', async (e, profile) => vpnConnect(profile && profile.name, profile && profile.config));
   ipcMain.handle('vpn-disconnect', async (e, name) => vpnDisconnect(typeof name === 'string' ? name : ''));
   ipcMain.handle('vpn-status', async () => vpnStatus());
+  ipcMain.handle('proxy-probe', async (e, rules) => probeProxy(typeof rules === 'string' ? rules : '', 1500));
+  ipcMain.handle('tor-start', async () => torStart());
+  ipcMain.handle('tor-stop', async () => torStop());
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();
@@ -326,12 +398,21 @@ app.whenReady().then(() => {
   stripReferer = Boolean(config.stripReferer);
   applyBlocker();
   applyOpsec();
-  void applyProxy(config);
+  if (config.proxyMode === 'manual') {
+    // Don't brick every page load if Tor/proxy isn't running this session.
+    probeProxy(config.proxyRules, 1200).then((r) => {
+      if (r.ok) void applyProxy(config);
+      else void session.defaultSession.setProxy({ mode: 'direct' });
+    }).catch(() => void session.defaultSession.setProxy({ mode: 'direct' }));
+  } else {
+    void applyProxy(config);
+  }
   registerIpc();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 let opsecCleared = false;
+app.on('before-quit', () => { torStop(); });
 app.on('before-quit', (event) => {
   const cfg = readConfig();
   if (cfg.opsecClearOnQuit && !opsecCleared) {

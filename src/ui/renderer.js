@@ -44,6 +44,11 @@ const el = {};
  'opsec-mode','opsec-uniform-ua','opsec-strip-referer','opsec-clear-quit',
  'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output',
  'app-version-text','btn-check-updates','update-status',
+ 'tor-start-btn','load-error','load-error-text','load-error-retry','load-error-direct','load-error-dismiss',
+ 'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh',
+ 'todo-form','todo-input','todo-list','nt-note','nt-quote','nt-quote-author',
+ 'closed-list','closed-clear','focus-time','focus-toggle','focus-reset',
+ 'rail-home','rail-bookmarks','rail-todo','rail-vpn','rail-settings',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
@@ -207,12 +212,16 @@ function wireWebview(tab, webview) {
     el.omnibox.value = safeUrl(webview) || tab.url || '';
     updateNavState(); updateStar();
   };
-  webview.addEventListener('did-start-loading', () => { tab.loading = true; renderTabs(); });
+  webview.addEventListener('did-start-loading', () => { tab.loading = true; if (tab.id === state.activeId) hideLoadError(); renderTabs(); });
   webview.addEventListener('did-stop-loading', () => { tab.loading = false; renderTabs(); sync(); });
   webview.addEventListener('page-title-updated', (e) => { tab.title = e.title || tab.title; renderTabs(); });
   webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); });
   webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); });
-  webview.addEventListener('did-fail-load', (e) => { if (e.errorCode === -3) return; showToast(`Couldn't load: ${e.errorDescription}`, true); });
+  webview.addEventListener('did-fail-load', (e) => {
+    if (e.errorCode === -3) return;
+    lastFailedUrl = e.validatedURL || tab.url || '';
+    if (tab.id === state.activeId) showLoadError(lastFailedUrl, e.errorDescription || `error ${e.errorCode}`);
+  });
   webview.addEventListener('crashed', () => showToast('This tab crashed.', true));
   webview.addEventListener('enter-html-full-screen', () => document.body.classList.add('page-fullscreen'));
   webview.addEventListener('leave-html-full-screen', () => document.body.classList.remove('page-fullscreen'));
@@ -259,6 +268,8 @@ function createTab(url) {
 function closeTab(id) {
   const index = state.tabs.findIndex((t) => t.id === id); if (index === -1) return;
   const [tab] = state.tabs.splice(index, 1);
+  const closedUrl = tab.webview ? safeUrl(tab.webview) || tab.url : tab.url;
+  if (closedUrl && /^https?:/i.test(closedUrl)) recordClosedTab({ url: closedUrl, title: tab.title });
   if (tab.webview) tab.webview.remove();
   if (state.activeId === id) {
     const next = state.tabs[index] || state.tabs[index - 1] || null;
@@ -332,17 +343,28 @@ function renderBookmarkBar() {
   }));
 }
 function renderNewTabBookmarks() {
-  el.ntBookmarks.replaceChildren(...state.bookmarks.slice(0, 12).map((b) => {
-    const tile = document.createElement('button'); tile.className = 'nt-tile'; tile.title = b.url;
-    const name = document.createElement('span'); name.className = 'nt-tile-name'; name.textContent = b.title || b.url;
-    const host = document.createElement('span'); host.className = 'nt-tile-host';
-    try { host.textContent = new URL(b.url).hostname; } catch { host.textContent = ''; }
-    tile.append(name, host);
-    tile.addEventListener('click', () => go(b.url));
-    return tile;
+  el.ntBookmarks.replaceChildren(...state.bookmarks.slice(0, 8).map((b) => {
+    const row = document.createElement('div'); row.className = 'nt-bm-row';
+    const main = document.createElement('button'); main.className = 'nt-bm-main'; main.title = b.url;
+    const fav = document.createElement('span'); fav.className = 'nt-bm-fav';
+    const label = b.title || b.url;
+    fav.textContent = label.trim().charAt(0).toLowerCase();
+    const name = document.createElement('span'); name.className = 'nt-bm-name'; name.textContent = label;
+    const host = document.createElement('span'); host.className = 'nt-bm-host';
+    try { host.textContent = new URL(b.url).hostname.replace(/^www\./, ''); } catch { host.textContent = ''; }
+    main.append(fav, name, host);
+    main.addEventListener('click', () => go(b.url));
+    const x = document.createElement('button'); x.className = 'nt-bm-x'; x.textContent = '×'; x.title = 'Remove bookmark';
+    x.addEventListener('click', () => {
+      const i = state.bookmarks.findIndex((bm) => bm.url === b.url);
+      if (i >= 0) state.bookmarks.splice(i, 1);
+      void persistBookmarks(); updateStar(); renderBookmarkBar(); renderNewTabBookmarks();
+    });
+    row.append(main, x);
+    return row;
   }));
   if (!state.bookmarks.length && !(state.vault && !state.vault.key)) {
-    const hint = document.createElement('p'); hint.className = 'nt-empty'; hint.textContent = 'Bookmarks you save show up here.';
+    const hint = document.createElement('p'); hint.className = 'nt-empty'; hint.textContent = 'Press ☆ on any page to save it here.';
     el.ntBookmarks.append(hint);
   }
 }
@@ -427,7 +449,7 @@ function updateSetting(key, value) {
   saveSettings(); applySettings();
   if (key === 'blockTrackers') window.larp.setBlocker(Boolean(value));
   if (key === 'webrtcGuard') window.larp.setWebRtc(Boolean(value));
-  if (key === 'proxyMode' || key === 'proxyRules') window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+  if (key === 'proxyMode' || key === 'proxyRules') void applyRouteWithProbe();
   if (['opsecMode', 'uniformUA', 'stripReferer', 'opsecClearOnQuit'].includes(key)) {
     window.larp.setOpsec({
       opsecMode: state.settings.opsecMode, uniformUA: state.settings.uniformUA,
@@ -559,7 +581,7 @@ el.btnApplyConfig.addEventListener('click', () => {
     saveSettings(); applySettings();
     window.larp.setBlocker(state.settings.blockTrackers);
     window.larp.setWebRtc(state.settings.webrtcGuard);
-    window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+    void applyRouteWithProbe();
     showToast('Config applied');
   } catch (err) { showToast(`Invalid JSON: ${err.message}`, true); }
 });
@@ -848,6 +870,214 @@ el.updateLater.addEventListener('click', () => {
 });
 el.btnCheckUpdates.addEventListener('click', () => checkForUpdates(true));
 
+// ---------- route probing (never brick browsing on a dead proxy) ----------
+async function applyRouteWithProbe() {
+  const s = state.settings;
+  if (s.proxyMode !== 'manual') {
+    window.larp.setProxy({ mode: s.proxyMode, rules: s.proxyRules });
+    renderVpnStatus();
+    return true;
+  }
+  const r = await window.larp.proxyProbe(s.proxyRules);
+  if (r.ok) {
+    window.larp.setProxy({ mode: 'manual', rules: s.proxyRules });
+    renderVpnStatus();
+    return true;
+  }
+  const isTor = /9050/.test(s.proxyRules || '');
+  state.settings.proxyMode = 'direct';
+  saveSettings();
+  applySettings();
+  try {
+    el.wgOutput.textContent = `Proxy/Tor probe failed at ${r.host}:${r.port} — traffic is DIRECT right now so pages keep working. Press “Start Tor automatically” (or install Tor), then select Tor again.`;
+  } catch { /* panel not built yet */ }
+  showToast(`${isTor ? 'Tor' : 'Proxy'} isn't reachable at ${r.host}:${r.port} — staying Direct. Start Tor in the VPN panel, then try again.`, true);
+  renderVpnStatus();
+  return false;
+}
+
+// ---------- load error card (instead of a blank white page) ----------
+let lastFailedUrl = '';
+function showLoadError(url, desc) {
+  el.loadErrorText.textContent = `${url ? `${url}\n` : ''}${desc}`;
+  el.loadError.classList.remove('hidden');
+}
+function hideLoadError() { if (el.loadError) el.loadError.classList.add('hidden'); }
+
+// ---------- dashboard (new tab) ----------
+const QUOTES = [
+  { t: 'The best way to predict the future is to create it.', a: 'Peter Drucker' },
+  { t: 'Stay curious, keep learning.', a: 'LarpBrowser' },
+  { t: 'Simplicity is the soul of efficiency.', a: 'Austin Freeman' },
+  { t: 'What we think, we become.', a: 'Buddha' },
+  { t: 'The best time to plant a tree was 20 years ago. The second best time is now.', a: 'Proverb' },
+  { t: 'Small steps every day compound into big change.', a: 'LarpBrowser' },
+  { t: 'Focus is a matter of deciding what not to do.', a: 'John Carmack' },
+  { t: 'Creativity is intelligence having fun.', a: 'Albert Einstein' },
+];
+let closedTabs = loadJSON('larp.closedTabs', []);
+function recordClosedTab(entry) {
+  closedTabs = [entry, ...closedTabs.filter((c) => c.url !== entry.url)].slice(0, 6);
+  try { localStorage.setItem('larp.closedTabs', JSON.stringify(closedTabs)); } catch { /* ignore */ }
+  renderClosedTabs();
+}
+function renderClosedTabs() {
+  if (!el.closedList) return;
+  el.closedList.replaceChildren(...closedTabs.map((c) => {
+    const btn = document.createElement('button'); btn.className = 'closed-row'; btn.title = c.url;
+    const dot = document.createElement('span'); dot.className = 'closed-dot';
+    const name = document.createElement('span'); name.className = 'closed-name'; name.textContent = c.title && c.title !== 'New tab' ? c.title : c.url;
+    const host = document.createElement('span'); host.className = 'closed-host';
+    try { host.textContent = new URL(c.url).hostname.replace(/^www\./, ''); } catch { host.textContent = ''; }
+    btn.append(dot, name, host);
+    btn.addEventListener('click', () => createTab(c.url));
+    return btn;
+  }));
+  if (!closedTabs.length) {
+    const hint = document.createElement('p'); hint.className = 'nt-empty'; hint.textContent = 'Tabs you close show up here.';
+    el.closedList.append(hint);
+  }
+}
+let todos = [];
+try {
+  const rawTodos = localStorage.getItem('larp.todos');
+  todos = rawTodos ? JSON.parse(rawTodos) : [
+    { id: crypto.randomUUID(), text: 'Finish project proposal', done: false },
+    { id: crypto.randomUUID(), text: 'Review wireframes', done: true },
+    { id: crypto.randomUUID(), text: 'Buy groceries', done: false },
+  ];
+  if (!Array.isArray(todos)) todos = [];
+} catch { todos = []; }
+function saveTodos() { try { localStorage.setItem('larp.todos', JSON.stringify(todos)); } catch { /* ignore */ } }
+function renderTodos() {
+  if (!el.todoList) return;
+  el.todoList.replaceChildren(...todos.map((todo) => {
+    const li = document.createElement('li');
+    if (todo.done) li.className = 'done';
+    const box = document.createElement('input'); box.type = 'checkbox'; box.checked = Boolean(todo.done);
+    box.addEventListener('change', () => { todo.done = box.checked; saveTodos(); renderTodos(); });
+    const span = document.createElement('span'); span.className = 'todo-text'; span.textContent = todo.text;
+    const del = document.createElement('button'); del.className = 'nt-bm-x'; del.textContent = '×'; del.title = 'Remove';
+    del.addEventListener('click', () => { todos = todos.filter((t) => t.id !== todo.id); saveTodos(); renderTodos(); });
+    li.append(box, span, del);
+    return li;
+  }));
+  if (!todos.length) {
+    const li = document.createElement('li'); li.className = 'nt-empty'; li.textContent = 'Nothing here — add your first task above.';
+    el.todoList.append(li);
+  }
+}
+function tickClock() {
+  const now = new Date();
+  const h = now.getHours();
+  const h12 = h % 12 || 12;
+  el.ntClock.textContent = `${String(h12).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  el.ntAmpm.textContent = h >= 12 ? 'PM' : 'AM';
+  el.ntDate.textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  const first = state.profile && state.profile.name ? state.profile.name.trim().split(/\s+/)[0] : '';
+  const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  el.ntGreeting.textContent = first ? `${greet}, ${first}` : greet;
+}
+let focusRemaining = 1500;
+let focusTimer = null;
+function focusDisplay() {
+  const m = Math.floor(focusRemaining / 60); const s = focusRemaining % 60;
+  el.focusTime.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+function initDashboard() {
+  tickClock();
+  setInterval(tickClock, 15000);
+  const startOfYear = new Date(new Date().getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((Date.now() - startOfYear.getTime()) / 86400000);
+  const quote = QUOTES[dayOfYear % QUOTES.length];
+  el.ntQuote.textContent = quote.t;
+  el.ntQuoteAuthor.textContent = `— ${quote.a}`;
+  try { el.ntNote.value = localStorage.getItem('larp.note') || ''; } catch { /* ignore */ }
+  el.ntNote.addEventListener('input', () => { try { localStorage.setItem('larp.note', el.ntNote.value); } catch { /* ignore */ } });
+  renderTodos();
+  renderClosedTabs();
+  el.todoForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = el.todoInput.value.trim(); if (!text) return;
+    todos.unshift({ id: crypto.randomUUID(), text, done: false });
+    el.todoInput.value = '';
+    saveTodos(); renderTodos();
+  });
+  el.closedClear.addEventListener('click', () => { closedTabs = []; try { localStorage.removeItem('larp.closedTabs'); } catch { /* ignore */ } renderClosedTabs(); });
+  document.querySelectorAll('.qa-tile').forEach((btn) => btn.addEventListener('click', () => go(btn.dataset.url)));
+  el.railHome.addEventListener('click', () => go(state.settings.homePage));
+  el.railBookmarks.addEventListener('click', () => { const c = document.getElementById('bookmarks-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+  el.railTodo.addEventListener('click', () => el.todoInput.focus());
+  el.railVpn.addEventListener('click', openVpn);
+  el.railSettings.addEventListener('click', () => toggleSettings(true));
+  el.wxRefresh.addEventListener('click', async () => {
+    el.wxDesc.textContent = 'Loading weather…';
+    try {
+      const res = await fetch('https://wttr.in/?format=j3');
+      const data = await res.json();
+      const cur = data.current_condition[0];
+      const area = data.nearest_area && data.nearest_area[0] && data.nearest_area[0].areaName
+        ? data.nearest_area[0].areaName[0].value : '';
+      el.wxTemp.textContent = `${cur.temp_C}°`;
+      el.wxDesc.textContent = `${cur.weatherDesc[0].value}${area ? ` · ${area}` : ''}`;
+    } catch {
+      el.wxDesc.textContent = 'Weather unavailable (offline, or wttr.in blocked by your route)';
+    }
+  });
+  focusDisplay();
+  el.focusToggle.addEventListener('click', () => {
+    if (focusTimer) {
+      clearInterval(focusTimer); focusTimer = null; el.focusToggle.textContent = 'Start';
+      return;
+    }
+    if (focusRemaining <= 0) focusRemaining = 1500;
+    el.focusToggle.textContent = 'Pause';
+    focusTimer = setInterval(() => {
+      focusRemaining -= 1; focusDisplay();
+      if (focusRemaining <= 0) {
+        clearInterval(focusTimer); focusTimer = null; el.focusToggle.textContent = 'Start';
+        showToast('Focus session complete — nice work');
+      }
+    }, 1000);
+  });
+  el.focusReset.addEventListener('click', () => {
+    if (focusTimer) clearInterval(focusTimer);
+    focusTimer = null; focusRemaining = 1500; focusDisplay(); el.focusToggle.textContent = 'Start';
+  });
+}
+
+// ---------- Tor start + load-error events ----------
+el.torStartBtn.addEventListener('click', async () => {
+  el.torStartBtn.disabled = true;
+  wgOutput('Starting Tor… (first run can take a few seconds)');
+  const r = await window.larp.torStart();
+  wgOutput(r.output || '');
+  if (r.ok) {
+    updateSetting('proxyRules', 'socks5://127.0.0.1:9050');
+    updateSetting('proxyMode', 'manual');
+    el.vpnMode.value = 'tor';
+    renderVpnStatus();
+    showToast('Tor is running — routing via the onion network');
+  } else {
+    showToast('Tor could not start — see the VPN panel output for the fix', true);
+  }
+  el.torStartBtn.disabled = false;
+});
+el.loadErrorRetry.addEventListener('click', () => {
+  hideLoadError();
+  const t = activeTab();
+  if (t && lastFailedUrl) openInTab(t, lastFailedUrl);
+  else reloadActive(false);
+});
+el.loadErrorDirect.addEventListener('click', () => {
+  hideLoadError();
+  updateSetting('proxyMode', 'direct');
+  el.vpnMode.value = 'direct';
+  const t = activeTab();
+  if (t && lastFailedUrl) setTimeout(() => openInTab(t, lastFailedUrl), 250);
+});
+el.loadErrorDismiss.addEventListener('click', hideLoadError);
+
 // ---------- boot ----------
 applySettings();
 renderProfile();
@@ -862,5 +1092,6 @@ window.larp.setOpsec({
 });
 window.larp.setBlocker(state.settings.blockTrackers);
 window.larp.setWebRtc(state.settings.webrtcGuard);
-window.larp.setProxy({ mode: state.settings.proxyMode, rules: state.settings.proxyRules });
+initDashboard();
+void applyRouteWithProbe();
 runCustomJs();
