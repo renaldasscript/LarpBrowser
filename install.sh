@@ -189,4 +189,11 @@ fi
 echo ""
 echo "✓ LarpBrowser installed."
 echo "  Launch:  larpbrowser   (or find 'LarpBrowser' in your applications menu)"
+
+# --- launch (best effort; a headless box just skips it) ----------------------
+if command -v larpbrowser >/dev/null 2>&1; then
+  (larpbrowser >/dev/null 2>&1 &) || true
+elif [ -x "$HOME/.local/bin/larpbrowser" ]; then
+  ("$HOME/.local/bin/larpbrowser" >/dev/null 2>&1 &) || true
+fi
 echo "  Debian/Ubuntu/Mint .deb installs launch as:  larpbrowser"

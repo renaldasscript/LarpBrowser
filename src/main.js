@@ -101,6 +101,12 @@ let splashWin = null;
 let splashShownAt = 0;
 let blockerEnabled = true;
 let webrtcGuard = true;
+// True while a WireGuard tunnel service is running. An extension's proxy (the
+// Proton VPN extension sets one from its own session state) must never
+// override a real system tunnel that already changes the IP.
+let wireguardActive = false;
+// Last proxy value an extension asked for (chrome.proxy.settings.get).
+let extProxyValue = null;
 
 // ---------- downloads ----------
 // Chrome keeps a downloads list across restarts; so do we (downloads.json in
@@ -1451,13 +1457,16 @@ async function vpnConnect(name, configText) {
   if (process.platform === 'win32') {
     const safe = name.replace(/'/g, "''");
     const svc = await runCommand('powershell', ['-NoProfile', '-Command', `(Get-Service -Name 'WireGuardTunnel$${safe}' -ErrorAction SilentlyContinue).Status`], 10000);
-    if (/Running/i.test(svc.output || '')) return { ok: true, output: `Already connected: ${name}.` };
+    if (/Running/i.test(svc.output || '')) { wireguardActive = true; return { ok: true, output: `Already connected: ${name}.` }; }
     const exe = wireguardExe().replace(/'/g, "''");
     const ps = `Start-Process -Verb RunAs -Wait -FilePath '${exe}' -ArgumentList '/installtunnelservice','${file.replace(/'/g, "''")}'`;
     const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
-    // A running system tunnel beats a stale extension proxy: if the browser
-    // is in system mode, drop any proxy an extension left behind.
-    if (r.ok && readConfig().proxyMode === 'system') await setProxyAll({ mode: 'system' });
+    if (r.ok) {
+      wireguardActive = true;
+      // A running system tunnel beats a stale extension proxy: drop any proxy
+      // an extension left behind so tabs ride the tunnel.
+      if (readConfig().proxyMode === 'system' || extProxyValue) await setProxyAll({ mode: 'system' });
+    }
     return { ok: r.ok, output: r.output || 'WireGuard service install requested. Check the UAC prompt.' };
   }
   if (process.platform === 'linux') {
@@ -1475,6 +1484,8 @@ async function vpnDisconnect(name) {
     const exe = wireguardExe().replace(/'/g, "''");
     const ps = `Start-Process -Verb RunAs -Wait -FilePath '${exe}' -ArgumentList '/uninstalltunnelservice','${target.replace(/'/g, "''")}'`;
     const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
+    const s = await vpnStatus();
+    wireguardActive = Boolean(String(s.output || '').trim());
     return { ok: r.ok, output: r.output };
   }
   if (process.platform === 'linux') {
@@ -2088,9 +2099,15 @@ function registerIpc() {
   // Backed by Electron's session proxy: an extension that controls the
   // browser proxy really changes where traffic goes. Last setter wins, like
   // Chrome.
-  let extProxyValue = null;
   const applyExtProxy = async (value) => {
     const v = value || {};
+    // A running WireGuard tunnel already routes everything: an extension proxy
+    // on top would only break it (Proton's proxy needs auth we can't provide).
+    if (wireguardActive) {
+      extProxyValue = v;
+      await setProxyAll({ mode: 'system' });
+      return true;
+    }
     const mode = String(v.mode || 'system');
     let cfg = { mode: 'system' };
     if (mode === 'direct') cfg = { mode: 'direct' };
@@ -2483,6 +2500,11 @@ app.whenReady().then(() => {
   // Extension contexts (larp-ext:// origins) get Chrome's host-permission
   createWindow();
   startAllBackgrounds();
+  // A tunnel that survived a restart must still win over extension proxies.
+  void vpnStatus().then((r) => {
+    wireguardActive = Boolean(String(r.output || '').trim());
+    if (wireguardActive && readConfig().proxyMode === 'system') void setProxyAll({ mode: 'system' });
+  });
   // Dev-only probe (env flag, never set in packaged builds): opens Proton's
   // popup and prints background status so the extension runtime can be
   // verified headless from a shell.

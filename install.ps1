@@ -115,3 +115,11 @@ if (-not $releaseOk) {
 Write-Host ""
 Write-Host "LarpBrowser installed. Launch it from the Desktop / Start menu."
 Write-Host "Open source (MIT): https://github.com/$Repo"
+
+# --- launch (best effort) ----------------------------------------------------
+$appExe = Join-Path $env:LOCALAPPDATA 'Programs\LarpBrowser\LarpBrowser.exe'
+$appBat = Join-Path $env:LOCALAPPDATA 'Programs\LarpBrowser\larpbrowser.bat'
+try {
+  if (Test-Path $appExe) { Start-Process $appExe; Write-Host "-> LarpBrowser opened." }
+  elseif (Test-Path $appBat) { Start-Process $appBat; Write-Host "-> LarpBrowser opened (source launcher)." }
+} catch { Write-Host "-> could not open it automatically: $($_.Exception.Message)" }
