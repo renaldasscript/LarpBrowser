@@ -720,6 +720,35 @@ function extRuntimeShim(extId) {
     onProxyError: { addListener: function () {}, removeListener: function () {} },
   };
   if (B && B.onProxyChanged) B.onProxyChanged(function (p) { proxyChangeL.slice().forEach(function (f) { try { f(p); } catch (e) {} }); });
+  // ---- chrome.webRequest.onAuthRequired (proxy credentials) ----
+  // Chrome extensions authenticate to their VPN proxy by answering the
+  // 407 challenge here. Main forwards Electron's auth challenge into this
+  // dispatcher; blocking listeners return credentials, asyncBlocking ones
+  // call the callback.
+  var authReqL = [];
+  C.webRequest = C.webRequest || {};
+  C.webRequest.onAuthRequired = {
+    addListener: function (f, filter, extra) { if (typeof f === 'function') authReqL.push({ fn: f, extra: Array.isArray(extra) ? extra : [] }); },
+    removeListener: function (f) { var i = authReqL.findIndex(function (l) { return l.fn === f; }); if (i >= 0) authReqL.splice(i, 1); },
+  };
+  window.__larpExtDispatchAuth = function (details) {
+    return new Promise(function (resolve) {
+      if (!authReqL.length) { resolve({ __larpNoAuthListener: true }); return; }
+      var settled = false;
+      var finish = function (v) { if (!settled) { settled = true; resolve(v || {}); } };
+      authReqL.slice().forEach(function (l) {
+        try {
+          if (l.extra.indexOf('asyncBlocking') >= 0) l.fn(details, finish);
+          else {
+            var r = l.fn(details);
+            if (r && typeof r.then === 'function') r.then(finish, function () { finish({}); });
+            else finish(r);
+          }
+        } catch (e) {}
+      });
+      setTimeout(function () { finish({}); }, 15000);
+    });
+  };
   // Namespaces this runtime doesn't implement become callable auto-objects
   // with inert events: a background that merely REGISTERS a listener
   // (permissions.onAdded, proxy.settings.onChange, privacy.*, DNR.*) boots
@@ -1973,21 +2002,31 @@ function registerIpc() {
     if (mode === 'direct') cfg = { mode: 'direct' };
     else if (mode === 'fixed_servers') {
       const rules = v.rules || {};
-      const bypass = Array.isArray(rules.bypassList) ? rules.bypassList.join(',') : '';
+      const bypassParts = Array.isArray(rules.bypassList) ? rules.bypassList.slice() : [];
       if (rules.singleProxy && rules.singleProxy.host) {
         const p = rules.singleProxy;
         const host = `${p.host}:${p.port || 80}`;
         const scheme = String(p.scheme || 'http');
-        const rule = scheme === 'https' ? `https=${host}` : scheme === 'socks4' ? `socks=${host}` : scheme === 'socks5' ? `socks5=${host}` : host;
+        // Chrome never proxies a request to the proxy server itself; the
+        // extension fetches its proxy token from that very host, so without
+        // this bypass the token request meets the 407 it is meant to answer.
+        if (!bypassParts.includes(p.host)) bypassParts.push(p.host);
+        // URI form: "https=..." speaks plaintext to the proxy (the TLS-only
+        // server just resets), while "https://host:port" makes Chromium do a
+        // real TLS connection and raises the proxy auth challenge properly.
+        const rule = scheme === 'socks4' ? `socks4://${host}`
+          : scheme === 'socks5' ? `socks5://${host}`
+            : scheme === 'https' ? `https://${host}`
+              : `http://${host}`;
         cfg = { mode: 'fixed_servers', proxyRules: rule };
       } else {
         const parts = [];
         for (const [key, p] of [['http', rules.proxyForHttp], ['https', rules.proxyForHttps], ['ftp', rules.proxyForFtp], ['socks', rules.fallbackProxy]]) {
-          if (p && p.host) parts.push(`${key}=${p.host}:${p.port || 80}`);
+          if (p && p.host) { parts.push(`${key}=${p.host}:${p.port || 80}`); if (!bypassParts.includes(p.host)) bypassParts.push(p.host); }
         }
         if (parts.length) cfg = { mode: 'fixed_servers', proxyRules: parts.join(';') };
       }
-      if (bypass) cfg.proxyBypassRules = bypass;
+      if (bypassParts.length) cfg.proxyBypassRules = bypassParts.join(',');
     } else if (mode === 'pac_script') {
       const pac = v.pacScript || {};
       if (pac.data) cfg = { mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(String(pac.data)).toString('base64')}` };
@@ -1995,6 +2034,10 @@ function registerIpc() {
     }
     extProxyValue = v;
     await session.defaultSession.setProxy(cfg);
+    // A challenge answered with no credentials is cached per proxy for the
+    // session; after switching proxy that stale "no creds" would block every
+    // later attempt, so drop the auth cache on each change.
+    try { await session.defaultSession.clearAuthCache(); } catch { /* older electron */ }
     for (const ctx of extContexts.values()) {
       if (!ctx.contents.isDestroyed()) ctx.contents.send('ext-proxy-changed', { value: extProxyValue, levelOfControl: 'controlled_by_this_extension' });
     }
@@ -2103,6 +2146,39 @@ app.on('web-contents-created', (event, contents) => {
     if (!action) return;
     e.preventDefault();
     if (win && !win.isDestroyed()) win.webContents.send('shortcut', action);
+  });
+  // Proxy authentication: Chromium raises the proxy's 407' (authInfo.isProxy).
+  // Proton-style VPN extensions answer it through chrome.webRequest
+  // .onAuthRequired with credentials from their session; ask every running
+  // background and hand back what it returns. Site logins (isProxy false)
+  // keep the default behaviour.
+  contents.on('login', (event, details, authInfo, callback) => {
+    if (!authInfo || !authInfo.isProxy) return;
+    event.preventDefault();
+    const info = {
+      requestId: '',
+      url: (details && details.url) || '',
+      method: '',
+      scheme: authInfo.scheme,
+      host: authInfo.host,
+      port: authInfo.port,
+      realm: authInfo.realm || '',
+      isProxy: true,
+      challenger: { host: authInfo.host, port: authInfo.port },
+    };
+    void (async () => {
+      const targets = [];
+      for (const ctx of extContexts.values()) if (ctx && !ctx.contents.isDestroyed()) targets.push(ctx.contents);
+      for (const list of extPages.values()) for (const pg of list) if (pg.contents && !pg.contents.isDestroyed()) targets.push(pg.contents);
+      for (const contents of targets) {
+        try {
+          const r = await contents.executeJavaScript(`window.__larpExtDispatchAuth ? window.__larpExtDispatchAuth(${JSON.stringify(info)}) : null`, true);
+          if (r && r.authCredentials) { callback(r.authCredentials.username, r.authCredentials.password); return; }
+          if (r && r.cancel) { callback(); return; }
+        } catch { /* try the next extension context */ }
+      }
+      callback();
+    })();
   });
   // Ctrl + mouse wheel inside a page: Chromium reports the intent, we apply
   // it to that tab and tell the UI so the zoom row stays in sync.
@@ -2229,6 +2305,7 @@ app.whenReady().then(() => {
     } catch { /* fall through to the untouched response */ }
     cb({ responseHeaders: details.responseHeaders });
   });
+  // Extension contexts (larp-ext:// origins) get Chrome's host-permission
   createWindow();
   startAllBackgrounds();
   // Dev-only probe (env flag, never set in packaged builds): opens Proton's
