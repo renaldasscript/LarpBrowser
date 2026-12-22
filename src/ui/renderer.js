@@ -44,7 +44,7 @@ const el = {};
  'vpn-btn','vpn-btn-label','update-banner','update-text','update-now','update-later',
  'vpn-modal','vpn-close','vpn-status','vpn-ip','vpn-check-ip','vpn-mode','tor-copy-cmd',
  'opsec-mode','opsec-uniform-ua','opsec-strip-referer','opsec-clear-quit',
- 'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output',
+ 'wg-name','wg-config','wg-file','wg-save','wg-list','wg-connect','wg-disconnect','wg-status-btn','wg-output','wg-presets',
  'app-version-text','btn-check-updates','update-status',
  'tor-start-btn','load-error','load-error-text','load-error-retry','load-error-direct','load-error-dismiss',
  'nt-clock','nt-ampm','nt-date','nt-greeting','wx-temp','wx-desc','wx-refresh','wx-icon','wx-city','wx-city-form',
@@ -93,6 +93,7 @@ const state = {
   bookmarks: storedVault ? [] : loadJSON('larp.bookmarks', [], 'feather.bookmarks'),
   vault: storedVault,
   profile: loadJSON('larp.profile', {}, 'feather.profile'),
+  tunnel: '',
 };
 if (!state.profile.name && !state.profile.email) state.profile = null;
 
@@ -999,14 +1000,23 @@ function routeLabel() {
 }
 function renderVpnStatus() {
   const label = routeLabel();
-  const protectedRoute = state.settings.proxyMode !== 'direct';
-  el.vpnStatus.textContent = label + (state.settings.opsecMode ? ' · OPSEC on' : '');
-  el.vpnBtnLabel.textContent = state.settings.proxyMode === 'manual' && /9050/.test(state.settings.proxyRules || '')
-    ? 'Tor' : protectedRoute ? 'VPN' : 'No VPN';
+  const tunnel = state.tunnel || '';
+  const protectedRoute = state.settings.proxyMode !== 'direct' || Boolean(tunnel);
+  el.vpnStatus.textContent = label + (tunnel ? ` · tunnel: ${tunnel}` : '') + (state.settings.opsecMode ? ' · OPSEC on' : '');
+  el.vpnBtnLabel.textContent = tunnel
+    ? 'VPN on'
+    : (state.settings.proxyMode === 'manual' && /9050/.test(state.settings.proxyRules || '') ? 'Tor' : protectedRoute ? 'VPN' : 'No VPN');
   el.vpnBtn.classList.toggle('protected', protectedRoute);
-  el.vpnBtn.title = `VPN & onion routing — ${label}`;
+  el.vpnBtn.title = `VPN & onion routing — ${label}${tunnel ? ` (WireGuard: ${tunnel})` : ''}`;
 }
-function openVpn() { renderVpnStatus(); renderWgProfiles(); el.vpnModal.classList.remove('hidden'); }
+async function refreshTunnelStatus() {
+  try {
+    const r = await window.larp.vpnStatus();
+    state.tunnel = r && r.ok ? String(r.output || '').trim() : '';
+  } catch { state.tunnel = ''; }
+  renderVpnStatus();
+}
+function openVpn() { renderVpnStatus(); renderWgProfiles(); renderWgPresets(); el.vpnModal.classList.remove('hidden'); void refreshTunnelStatus(); }
 function closeVpn() { el.vpnModal.classList.add('hidden'); }
 function openExtModal() { void renderExtensions(); el.extModal.classList.remove('hidden'); if (el.extUrl) el.extUrl.focus(); }
 function closeExtModal() { el.extModal.classList.add('hidden'); }
@@ -1066,6 +1076,37 @@ function renderWgProfiles() {
   }
 }
 function wgOutput(text) { el.wgOutput.textContent = text; }
+const COUNTRY_NAMES = { NL: 'Netherlands', US: 'United States', UK: 'United Kingdom', GB: 'United Kingdom', DE: 'Germany', FR: 'France', CH: 'Switzerland', SE: 'Sweden', JP: 'Japan', SG: 'Singapore', CA: 'Canada', PL: 'Poland', RO: 'Romania', IS: 'Iceland' };
+function renderWgPresets() {
+  const presets = loadWgProfiles().filter((p) => p.server);
+  el.wgPresets.replaceChildren(...presets.map((p) => {
+    const b = document.createElement('button');
+    b.className = 'mini-btn';
+    b.textContent = `${COUNTRY_NAMES[p.country] || p.country || 'Preset'} · ${p.server}`;
+    b.title = 'Load this built-in Proton config';
+    b.addEventListener('click', () => {
+      el.wgList.value = p.name;
+      el.wgName.value = p.name;
+      el.wgConfig.value = p.config;
+      wgOutput(`Loaded ${p.name} — press Connect.`);
+    });
+    return b;
+  }));
+}
+async function mergeWgPresets() {
+  try {
+    const presets = await window.larp.wgPresets();
+    if (!Array.isArray(presets) || !presets.length) return;
+    const list = loadWgProfiles();
+    let changed = false;
+    for (const p of presets) {
+      if (!p || !p.config || list.some((x) => x.name === p.name)) continue;
+      list.push({ name: p.name, config: p.config, country: p.country, server: p.server });
+      changed = true;
+    }
+    if (changed) saveWgProfiles(list);
+  } catch { /* no presets available */ }
+}
 
 async function resolveLatestTagWithFallback() {
   try { return await window.larp.getLatestTag(); } catch { /* quota-free route failed, try API */ }
@@ -1486,6 +1527,7 @@ el.wgConnect.addEventListener('click', async () => {
     showToast('WireGuard connect failed — see output below', true);
   }
   renderVpnStatus();
+  void refreshTunnelStatus();
   el.wgConnect.disabled = false; el.wgConnect.textContent = 'Connect';
 });
 el.wgDisconnect.addEventListener('click', async () => {
@@ -1495,10 +1537,13 @@ el.wgDisconnect.addEventListener('click', async () => {
   wgOutput(r.output || '');
   showToast(r.ok ? 'WireGuard disconnected' : 'Disconnect reported an error — see output below', !r.ok);
   el.wgDisconnect.disabled = false; el.wgDisconnect.textContent = 'Disconnect';
+  void refreshTunnelStatus();
 });
 el.wgStatusBtn.addEventListener('click', async () => {
   const r = await window.larp.vpnStatus();
-  wgOutput(r.output || 'No WireGuard interfaces reported (wg is not installed or no tunnel is up).');
+  state.tunnel = r && r.ok ? String(r.output || '').trim() : '';
+  renderVpnStatus();
+  wgOutput(state.tunnel ? `Active WireGuard tunnel(s): ${state.tunnel}` : 'No WireGuard tunnel is running.');
 });
 el.updateNow.addEventListener('click', () => { void startUpdate(); });
 el.updatePill.addEventListener('click', () => {
@@ -1815,7 +1860,8 @@ if (Array.isArray(restoredTabs) && restoredTabs.length && state.settings.restore
 } else {
   createTab();
 }
-renderWgProfiles();
+void mergeWgPresets().then(() => { renderWgProfiles(); renderWgPresets(); });
+void refreshTunnelStatus();
 renderVpnProviders();
 void renderExtensions();
 refreshProtonPanel();

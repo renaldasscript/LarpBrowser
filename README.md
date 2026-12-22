@@ -163,6 +163,16 @@ What actually runs:
 native messaging, and isolated-world content scripts (scripts run in the page
 world). Only install extensions you trust — content scripts run with the page.
 
+## VPN (WireGuard, built in)
+
+- Import any WireGuard `.conf` in the VPN panel, or drop it into
+  `<profile>/wireguard-presets/` and it appears as a built-in preset with
+  one-click Connect (the Proton Netherlands/US configs show up as chips).
+- Connect installs the tunnel through WireGuard for Windows (one UAC prompt);
+  the browser follows the system tunnel in System VPN mode.
+- Presets stay out of this repository on purpose: a `.conf` contains a private
+  key. Yours live only on your machine.
+
 ## Lean process model
 
 - **3 processes idle, not 4+** — on Windows the GPU merges into the main

@@ -598,3 +598,7 @@ body{background:var(--bg)}
 #pw-bar.hidden{display:none}
 #pw-bar span{font-size:12.5px;color:var(--text);flex:1;min-width:0;word-break:break-word}
 #pw-bar .btn{width:auto;margin-top:0;flex:none}
+
+/* ---------- built-in WireGuard presets ---------- */
+.wg-presets{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+.wg-presets .mini-btn{flex:none}

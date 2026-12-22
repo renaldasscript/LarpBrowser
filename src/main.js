@@ -1434,6 +1434,14 @@ function vpnDir() {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
+// The Windows WireGuard installer ships wireguard.exe (service management)
+// and wg.exe (interface config). Resolving "wg" from PATH picked the wrong
+// one or nothing at all, so the tunnel install silently failed.
+function wireguardExe() {
+  const candidate = 'C:\\Program Files\\WireGuard\\wireguard.exe';
+  if (fs.existsSync(candidate)) return candidate;
+  return 'wireguard';
+}
 async function vpnConnect(name, configText) {
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(name || '')) return { ok: false, output: 'Invalid profile name (letters, numbers, - and _ only).' };
   if (!configText || !/\[Interface\]/.test(configText)) return { ok: false, output: 'That does not look like a WireGuard config (missing [Interface]).' };
@@ -1441,8 +1449,15 @@ async function vpnConnect(name, configText) {
   fs.writeFileSync(file, configText);
   writeConfig({ lastVpnProfile: name, lastVpnConfigPath: file });
   if (process.platform === 'win32') {
-    const ps = `Start-Process -Verb RunAs -Wait -FilePath "wg" -ArgumentList '/installtunnelservice','${file.replace(/'/g, "''")}'`;
+    const safe = name.replace(/'/g, "''");
+    const svc = await runCommand('powershell', ['-NoProfile', '-Command', `(Get-Service -Name 'WireGuardTunnel$${safe}' -ErrorAction SilentlyContinue).Status`], 10000);
+    if (/Running/i.test(svc.output || '')) return { ok: true, output: `Already connected: ${name}.` };
+    const exe = wireguardExe().replace(/'/g, "''");
+    const ps = `Start-Process -Verb RunAs -Wait -FilePath '${exe}' -ArgumentList '/installtunnelservice','${file.replace(/'/g, "''")}'`;
     const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
+    // A running system tunnel beats a stale extension proxy: if the browser
+    // is in system mode, drop any proxy an extension left behind.
+    if (r.ok && readConfig().proxyMode === 'system') await setProxyAll({ mode: 'system' });
     return { ok: r.ok, output: r.output || 'WireGuard service install requested. Check the UAC prompt.' };
   }
   if (process.platform === 'linux') {
@@ -1457,7 +1472,8 @@ async function vpnDisconnect(name) {
   const target = /^[A-Za-z0-9_-]{1,32}$/.test(name || '') ? name : cfg.lastVpnProfile;
   if (!target) return { ok: false, output: 'No active WireGuard profile recorded.' };
   if (process.platform === 'win32') {
-    const ps = `Start-Process -Verb RunAs -Wait -FilePath "wg" -ArgumentList '/uninstalltunnelservice','${target.replace(/'/g, "''")}'`;
+    const exe = wireguardExe().replace(/'/g, "''");
+    const ps = `Start-Process -Verb RunAs -Wait -FilePath '${exe}' -ArgumentList '/uninstalltunnelservice','${target.replace(/'/g, "''")}'`;
     const r = await runCommand('powershell', ['-NoProfile', '-Command', ps]);
     return { ok: r.ok, output: r.output };
   }
@@ -1469,8 +1485,37 @@ async function vpnDisconnect(name) {
   return { ok: false, output: 'Disconnect helper only implemented for Windows/Linux.' };
 }
 async function vpnStatus() {
-  if (process.platform === 'win32') return runCommand('wg', ['show', 'interfaces'], 15000);
+  if (process.platform === 'win32') {
+    // Query the tunnel services (no admin needed) instead of relying on
+    // wg.exe being on PATH.
+    const r = await runCommand('powershell', ['-NoProfile', '-Command', "Get-Service | Where-Object { $_.Name -like 'WireGuardTunnel*' -and $_.Status -eq 'Running' } | ForEach-Object { $_.Name -replace '^WireGuardTunnel\\$', '' }"], 15000);
+    const names = String(r.output || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    return { ok: true, output: names.join(', ') };
+  }
   return runCommand('wg', ['show', 'interfaces'], 15000);
+}
+// Built-in WireGuard presets: any .conf dropped in the profile's
+// wireguard-presets folder shows up as a ready-made profile. They are kept
+// out of the source tree on purpose - a .conf carries a private key and this
+// repository is public.
+function wgPresetsDir() {
+  const dir = path.join(app.getPath('userData'), 'wireguard-presets');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+function wgPresets() {
+  const out = [];
+  let files = [];
+  try { files = fs.readdirSync(wgPresetsDir()).filter((f) => /\.conf$/i.test(f)); } catch { files = []; }
+  for (const f of files) {
+    try {
+      const config = fs.readFileSync(path.join(wgPresetsDir(), f), 'utf8');
+      const server = (config.match(/^#\s*([A-Z]{2}-FREE#\d+)/m) || [])[1] || f.replace(/\.conf$/i, '');
+      const country = (server.match(/^([A-Z]{2})/) || [])[1] || '';
+      out.push({ name: `Proton ${server}`, server, country, config });
+    } catch { /* unreadable preset */ }
+  }
+  return out;
 }
 function shortcutFor(input) {
   const parts = [];
@@ -1640,6 +1685,7 @@ function registerIpc() {
   ipcMain.handle('vpn-connect', async (e, profile) => vpnConnect(profile && profile.name, profile && profile.config));
   ipcMain.handle('vpn-disconnect', async (e, name) => vpnDisconnect(typeof name === 'string' ? name : ''));
   ipcMain.handle('vpn-status', async () => vpnStatus());
+  ipcMain.handle('wg-presets', async () => wgPresets());
   ipcMain.handle('proxy-probe', async (e, rules) => probeProxy(typeof rules === 'string' ? rules : '', 1500));
   ipcMain.handle('tor-start', async () => torStart());
   ipcMain.handle('tor-stop', async () => torStop());
