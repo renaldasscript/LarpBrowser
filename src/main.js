@@ -18,6 +18,12 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.setName('LarpBrowser');
+// Dev probe: a throwaway profile lets a test run coexist with the person's
+// real browser (the single-instance lock is per profile). Never set in a
+// normal launch.
+if (process.env.LARP_USER_DATA) {
+  try { app.setPath('userData', String(process.env.LARP_USER_DATA)); } catch { /* keep default */ }
+}
 
 // Lean process model — verified empirically: --single-process crashes Electron
 // with webviews, but merging the GPU into the main process holds at 3
@@ -452,9 +458,29 @@ function extRuntimeShim(extId) {
   C.runtime.onMessage = { addListener: function (f) { if (typeof f === 'function') msgL.push(f); }, removeListener: function (f) { var i = msgL.indexOf(f); if (i >= 0) msgL.splice(i, 1); } };
   C.runtime.onInstalled = { addListener: function (f) { if (typeof f === 'function') instL.push(f); }, removeListener: function () {} };
   C.runtime.onConnect = { addListener: function (f) { if (typeof f === 'function') connL.push(f); }, removeListener: function () {} };
-  ['onStartup', 'onSuspend', 'onSuspendComplete', 'onConnectExternal', 'onMessageExternal', 'onUpdateAvailable', 'onBrowserUpdateAvailable', 'onPerformanceWarning', 'onRestartRequired'].forEach(function (ev) {
+  ['onStartup', 'onSuspend', 'onSuspendComplete', 'onUpdateAvailable', 'onBrowserUpdateAvailable', 'onPerformanceWarning', 'onRestartRequired'].forEach(function (ev) {
     if (!C.runtime[ev]) C.runtime[ev] = { addListener: function () {}, removeListener: function () {} };
   });
+  // External messaging: web pages (and extensions that whitelisted this one)
+  // reach the background through these. They must be real events with real
+  // dispatch, not inert stubs, or every externally-connectable flow times out.
+  var extMsgL = [], extConnL = [];
+  C.runtime.onMessageExternal = { addListener: function (f) { if (typeof f === 'function') extMsgL.push(f); }, removeListener: function (f) { var i = extMsgL.indexOf(f); if (i >= 0) extMsgL.splice(i, 1); } };
+  C.runtime.onConnectExternal = { addListener: function (f) { if (typeof f === 'function') extConnL.push(f); }, removeListener: function (f) { var i = extConnL.indexOf(f); if (i >= 0) extConnL.splice(i, 1); } };
+  window.__larpExtDispatchExternal = function (msg, sender) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var finish = function (v) { if (!settled) { settled = true; resolve({ __larpExtResponded: true, value: v }); } };
+      if (!extMsgL.length) { resolve(null); return; }
+      extMsgL.slice().forEach(function (f) {
+        try {
+          var ret = f(msg, sender || {}, function (r) { finish(r); });
+          if (ret && typeof ret.then === 'function') ret.then(function (v) { finish(v); }, function () { finish(undefined); });
+        } catch (e) {}
+      });
+      setTimeout(function () { if (!settled) { settled = true; resolve(null); } }, 5000);
+    });
+  };
   window.__larpExtOnInstalled = function (d) { instL.slice().forEach(function (f) { try { f(d); } catch (e) {} }); };
   window.__larpExtDispatch = function (extId, msg, sender) {
     sender = sender || {};
@@ -479,16 +505,35 @@ function extRuntimeShim(extId) {
   };
   // ---- runtime ports ----
   var portMap = {};
-  function makePort(pid, name) {
+  function makePort(pid, name, opts) {
+    opts = opts || {};
     var rec = portMap[pid] || (portMap[pid] = { name: name || '', msgs: [], disc: [] });
     return {
       name: rec.name,
+      sender: opts.sender,
       onMessage: { addListener: function (f) { if (typeof f === 'function') rec.msgs.push(f); }, removeListener: function () {} },
       onDisconnect: { addListener: function (f) { if (typeof f === 'function') rec.disc.push(f); }, removeListener: function () {} },
-      postMessage: function (m) { if (B) B.portPost(pid, m).catch(function () {}); },
-      disconnect: function () { if (B) B.portClose(pid).catch(function () {}); delete portMap[pid]; }
+      postMessage: function (m) { if (opts.post) { try { opts.post(m); } catch (e) {} return; } if (B) B.portPost(pid, m).catch(function () {}); },
+      disconnect: function () {
+        if (opts.close) { try { opts.close(); } catch (e) {} } else if (B) B.portClose(pid).catch(function () {});
+        delete portMap[pid];
+      }
     };
   }
+  var extPortPost = function (pid, m) { if (B && B.externalPortPost) B.externalPortPost(pid, m).catch(function () {}); };
+  var extPortClose = function (pid) { if (B && B.externalPortDisconnect) B.externalPortDisconnect(pid).catch(function () {}); };
+  if (B && B.onExternalPortMsg) B.onExternalPortMsg(function (p) { window.__larpPortMsg(p.portId, p.msg); });
+  if (B && B.onExternalPortDisconnect) B.onExternalPortDisconnect(function (p) { window.__larpPortClose(p.portId); });
+  window.__larpExtDispatchExternalPort = function (pid, name, sender) {
+    var port = makePort(pid, name, { sender: sender, post: function (m) { extPortPost(pid, m); }, close: function () { extPortClose(pid); } });
+    extConnL.slice().forEach(function (f) { try { f(port); } catch (e) {} });
+    return true;
+  };
+  window.__larpExtDispatchPort = function (pid, name, sender) {
+    var port = makePort(pid, name, { sender: sender, post: function (m) { extPortPost(pid, m); }, close: function () { extPortClose(pid); } });
+    connL.slice().forEach(function (f) { try { f(port); } catch (e) {} });
+    return true;
+  };
   window.__larpPortMsg = function (pid, msg) { var r = portMap[pid]; if (r) r.msgs.slice().forEach(function (f) { try { f(msg); } catch (e) {} }); };
   window.__larpPortClose = function (pid) { var r = portMap[pid]; if (r) { r.disc.slice().forEach(function (f) { try { f(); } catch (e) {} }); delete portMap[pid]; } };
   window.__larpExtOnConnect = function (extId, pid, name) {
@@ -616,6 +661,23 @@ function extRuntimeShim(extId) {
     getAcceptLanguages: function (cb) { var l = [navigator.language || 'en']; if (typeof cb === 'function') cb(l); return Promise.resolve(l); }
   };
   C.extension = { getURL: C.runtime.getURL, inIncognitoContext: false, getBackgroundPage: function (cb) { if (typeof cb === 'function') cb(null); } };
+  // chrome.scripting: real injection into the tab's page world (files read
+  // from the extension directory, func serialized with its args).
+  C.scripting = {
+    executeScript: function (details, cb) {
+      details = details || {};
+      var target = details.target || {};
+      var code = '';
+      if (typeof details.func === 'function') {
+        try { code = '(' + String(details.func) + ').apply(null, ' + JSON.stringify(details.args || []) + ')'; } catch (e) { code = ''; }
+      }
+      var pr = (B && B.scriptingExecute)
+        ? B.scriptingExecute({ tabId: target.tabId, allFrames: !!target.allFrames, files: details.files || null, code: code, extId: ID })
+        : Promise.resolve({ ok: false });
+      return resolve(cb, pr);
+    },
+    insertCSS: function (details, cb) { return resolve(cb, Promise.resolve({ ok: false })); },
+  };
   // Namespaces this runtime doesn't implement become callable auto-objects
   // with inert events: a background that merely REGISTERS a listener
   // (permissions.onAdded, proxy.settings.onChange, privacy.*, DNR.*) boots
@@ -706,6 +768,31 @@ function extDirById(extId) {
   const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
   const hit = list.find((x) => x && (x.id === extId || path.basename(x.dir || '') === extId));
   return hit && hit.dir && fs.existsSync(hit.dir) ? hit.dir : null;
+}
+// Which installed extensions may a web page talk to? Chrome's rule is
+// externally_connectable.matches in the manifest; a page that matches nothing
+// never sees chrome.runtime at all.
+function externallyConnectableIds(url) {
+  const cfg = readConfig();
+  const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  const ids = [];
+  for (const entry of list) {
+    if (!entry || !entry.id || entry.enabled === false) continue;
+    const dir = extDirById(entry.id);
+    if (!dir) continue;
+    let manifest;
+    try { manifest = storeExtensionManifest(dir); } catch { continue; }
+    const ec = manifest.externally_connectable;
+    const matches = ec && Array.isArray(ec.matches) ? ec.matches : [];
+    if (matches.some((m) => urlMatchesPattern(m, String(url || '')))) ids.push(entry.id);
+  }
+  return ids;
+}
+function originOfUrl(url) {
+  try { return new URL(String(url)).origin; } catch { return ''; }
+}
+function wcUrl(wc) {
+  try { return wc.getURL(); } catch { return ''; }
 }
 function extJsonPath(kind, extId) {
   const dir = path.join(app.getPath('userData'), kind);
@@ -1048,6 +1135,57 @@ async function installCrxById(extId) {
   }
 }
 
+// Page-world chrome.runtime for externally-connectable sites. Runs from the
+// main process at dom-ready so it is guaranteed to execute in the page's own
+// world; window.__larpPageExt was exposed by the preload at document start.
+function extPageBridgeCode() {
+  return `(() => {
+  try {
+    var P = window.__larpPageExt; if (!P) return;
+    window.chrome = window.chrome || {};
+    var R = window.chrome.runtime = window.chrome.runtime || {};
+    R.lastError = null;
+    R.sendMessage = function () {
+      var args = Array.prototype.slice.call(arguments);
+      var cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+      var pr = (args.length >= 2 && typeof args[0] === 'string' && args[0])
+        ? P.sendMessage(args[0], args[1])
+        : P.sendMessage('', args[0]);
+      if (cb) pr.then(function (r) {
+        if (!r || r.noResponse) { R.lastError = { message: 'The message port closed before a response was received.' }; cb(undefined); }
+        else cb(r.value);
+        R.lastError = null;
+      }, function (e) {
+        R.lastError = { message: String((e && e.message) || e) }; cb(undefined); R.lastError = null;
+      });
+      return pr;
+    };
+    R.connect = function (extId, info) {
+      var name = (info && info.name) || '';
+      var msgL = [], discL = [], queue = [], portId = null, closed = false;
+      var port = {
+        name: name,
+        onMessage: { addListener: function (f) { if (typeof f === 'function') msgL.push(f); }, removeListener: function () {} },
+        onDisconnect: { addListener: function (f) { if (typeof f === 'function') discL.push(f); }, removeListener: function () {} },
+        postMessage: function (m) { if (closed) return; if (portId) P.portPost(portId, m); else queue.push(m); },
+        disconnect: function () { if (closed) return; closed = true; if (portId) P.portDisconnect(portId); }
+      };
+      P.connect(typeof extId === 'string' ? extId : '', name).then(function (r) {
+        if (!r || !r.ok) { closed = true; discL.forEach(function (f) { try { f(port); } catch (e) {} }); return; }
+        portId = r.portId;
+        P.portListen(portId, 'msg', function (m) { msgL.forEach(function (f) { try { f(m, port); } catch (e) {} }); });
+        P.portListen(portId, 'disconnect', function () { closed = true; discL.forEach(function (f) { try { f(port); } catch (e) {} }); });
+        queue.splice(0).forEach(function (m) { P.portPost(portId, m); });
+      }, function () { closed = true; discL.forEach(function (f) { try { f(port); } catch (e) {} }); });
+      return port;
+    };
+    R.onMessage = { addListener: function (f) { P.onMessage(f); }, removeListener: function () {} };
+    R.onConnect = { addListener: function () {}, removeListener: function () {} };
+    R.onMessageExternal = { addListener: function () {}, removeListener: function () {} };
+    R.onConnectExternal = { addListener: function () {}, removeListener: function () {} };
+  } catch (e) {}
+})()`;
+}
 async function extInjectForUrl(url) {
   const cfg = readConfig();
   const list = Array.isArray(cfg.extensions) ? cfg.extensions : [];
@@ -1128,21 +1266,34 @@ function uniformUserAgent() {
     ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
     : 'Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0';
 }
+// Origin + requested-header list of in-flight requests made from extension
+// contexts, captured at onBeforeSendHeaders (the only hook whose details
+// reliably carry request headers) and consumed by the CORS pass in
+// onHeadersReceived.
+const extRequestInfo = new Map();
 function applyOpsec() {
   const ses = session.defaultSession;
   const ua = ses.getUserAgent().replace(/\sElectron\/[\d.]+/, '').replace(/\sLarpBrowser\/[\d.]+/i, '');
   ses.setUserAgent(uniformUA ? uniformUserAgent() : ua);
-  if (!stripReferer) {
-    ses.webRequest.onBeforeSendHeaders(null);
-    return;
-  }
+  // One listener, always registered: captures larp-ext origins for the CORS
+  // pass AND strips leaky headers when the setting is on. (Registering it
+  // conditionally used to mean the CORS pass lost it whenever referer
+  // stripping was off.)
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const headers = { ...details.requestHeaders };
+    let origin = '';
+    let acrh = '';
     for (const key of Object.keys(headers)) {
       const lower = key.toLowerCase();
-      if (lower === 'referer' || lower === 'x-forwarded-for' || lower === 'x-real-ip' || lower === 'forwarded') {
+      if (lower === 'origin') origin = String(headers[key]);
+      if (lower === 'access-control-request-headers') acrh = String(headers[key]);
+      if (stripReferer && (lower === 'referer' || lower === 'x-forwarded-for' || lower === 'x-real-ip' || lower === 'forwarded')) {
         delete headers[key];
       }
+    }
+    if (/^larp-ext:\/\//i.test(origin)) {
+      if (extRequestInfo.size > 500) extRequestInfo.clear();
+      extRequestInfo.set(details.id, { origin, acrh });
     }
     callback({ requestHeaders: headers });
   });
@@ -1364,6 +1515,143 @@ function registerIpc() {
     if (!target) return { __larpNoReceiver: true };
     return await dispatchToContext(target.contents, extId, msg, sender);
   });
+  // ---------- external messaging (web page <-> extension) ----------
+  // Chrome exposes chrome.runtime to a web page only when an installed
+  // extension lists it in externally_connectable. The page preload asks
+  // synchronously which extensions match so chrome.runtime can exist before
+  // the page's first script runs.
+  ipcMain.on('ext-external-config', (e, url) => {
+    try { e.returnValue = externallyConnectableIds(String(url || '')); } catch { e.returnValue = []; }
+    if (process.env.LARP_DEBUG_EXT) console.error('[dbg] ext-external-config', String(url || ''), JSON.stringify(e.returnValue));
+  });
+  const extPortSeq = { n: 0 };
+  const extPortsExternal = new Map(); // portId -> { extId, pageContents, extContents, internal }
+  const watchedPageContents = new WeakSet();
+  // A page that navigates away or dies takes its ports with it, exactly like
+  // Chrome: the extension side sees onDisconnect.
+  const watchPagePorts = (pageWc) => {
+    if (watchedPageContents.has(pageWc)) return;
+    watchedPageContents.add(pageWc);
+    const closePorts = () => {
+      for (const [pid, info] of extPortsExternal) {
+        if (info.pageContents !== pageWc) continue;
+        extPortsExternal.delete(pid);
+        if (!info.extContents.isDestroyed()) info.extContents.send('ext-external-port-disconnect', { portId: pid });
+      }
+    };
+    pageWc.on('destroyed', closePorts);
+    pageWc.on('did-navigate', closePorts);
+    pageWc.on('did-navigate-in-page', closePorts);
+  };
+  const externalSender = (pageWc, extId) => {
+    const sender = senderFrom(pageWc, extId);
+    sender.origin = originOfUrl(wcUrl(pageWc));
+    return sender;
+  };
+  ipcMain.handle('ext-external-send', async (e, payload) => {
+    const pageWc = e.sender;
+    const pageUrl = wcUrl(pageWc);
+    const allowed = externallyConnectableIds(pageUrl);
+    let extId = String((payload && payload.extId) || '');
+    // One-arg sendMessage comes from a script this browser injected on an
+    // extension's behalf (Proton's relay): prefer the injector, then the only
+    // whitelisted extension for the page.
+    if (!extId) extId = extTabInjections.get(pageWc.id) || allowed[0] || '';
+    if (!extId || !allowed.includes(extId)) return { ok: false, error: 'Could not establish connection. Receiving end does not exist.' };
+    const ctx = extContexts.get(extId);
+    if (!ctx || ctx.contents.isDestroyed()) return { ok: false, error: 'Could not establish connection. Receiving end does not exist.' };
+    try {
+      const code = `window.__larpExtDispatchExternal ? window.__larpExtDispatchExternal(${JSON.stringify(payload && payload.msg)}, ${JSON.stringify(externalSender(pageWc, extId))}) : null`;
+      const r = await ctx.contents.executeJavaScript(code, true);
+      if (process.env.LARP_DEBUG_EXT) console.error('[dbg] ext-external-send', extId, r && r.__larpExtResponded ? 'responded' : 'no-response');
+      if (r && r.__larpExtResponded) return { ok: true, responded: true, response: r.value };
+      return { ok: true, responded: false };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+  ipcMain.handle('ext-external-connect', async (e, payload) => {
+    const pageWc = e.sender;
+    const pageUrl = wcUrl(pageWc);
+    const allowed = externallyConnectableIds(pageUrl);
+    let extId = String((payload && payload.extId) || '');
+    const internal = !extId; // connect() with no id came from an injected extension script
+    if (!extId) extId = extTabInjections.get(pageWc.id) || allowed[0] || '';
+    if (!extId || !allowed.includes(extId)) return { ok: false };
+    const ctx = extContexts.get(extId);
+    if (!ctx || ctx.contents.isDestroyed()) return { ok: false };
+    const portId = `extport-${++extPortSeq.n}`;
+    extPortsExternal.set(portId, { extId, pageContents: pageWc, extContents: ctx.contents, internal });
+    watchPagePorts(pageWc);
+    try {
+      const fn = internal ? '__larpExtDispatchPort' : '__larpExtDispatchExternalPort';
+      await ctx.contents.executeJavaScript(`window.${fn} ? window.${fn}(${JSON.stringify(portId)}, ${JSON.stringify(String((payload && payload.name) || ''))}, ${JSON.stringify(externalSender(pageWc, extId))}) : null`, true);
+    } catch { /* listener errors surface in the extension console */ }
+    if (process.env.LARP_DEBUG_EXT) console.error('[dbg] ext-external-connect', extId, portId, internal ? 'internal' : 'external');
+    return { ok: true, portId };
+  });
+  ipcMain.handle('ext-external-port-post', async (e, payload) => {
+    const info = extPortsExternal.get(String((payload && payload.portId) || ''));
+    if (!info) return { ok: false };
+    const msg = payload && payload.msg;
+    if (payload && payload.from === 'ext') {
+      if (!info.pageContents.isDestroyed()) info.pageContents.send('ext-external-port-msg', { portId: payload.portId, msg });
+    } else if (!info.extContents.isDestroyed()) {
+      info.extContents.send('ext-external-port-msg', { portId: payload.portId, msg });
+    }
+    return { ok: true };
+  });
+  ipcMain.handle('ext-external-port-disconnect', async (e, payload) => {
+    const portId = String((payload && payload.portId) || '');
+    const info = extPortsExternal.get(portId);
+    if (!info) return { ok: false };
+    extPortsExternal.delete(portId);
+    if (payload && payload.from === 'ext') {
+      if (!info.pageContents.isDestroyed()) info.pageContents.send('ext-external-port-disconnect', { portId });
+    } else if (!info.extContents.isDestroyed()) {
+      info.extContents.send('ext-external-port-disconnect', { portId });
+    }
+    return { ok: true };
+  });
+  // chrome.scripting.executeScript: the real thing, not a stub. Injected code
+  // runs in the tab's page world (our model has no isolated world), files are
+  // read from the extension's own directory.
+  const extTabInjections = new Map(); // tabId -> extId that last injected
+  ipcMain.handle('ext-scripting-execute', async (e, p) => {
+    const tabId = Number(p && p.tabId);
+    const wc = extTabs.get(tabId);
+    if (!wc || wc.isDestroyed()) return { ok: false, error: 'No tab with id' };
+    const extId = String((p && p.extId) || '');
+    const dir = extDirById(extId);
+    let code = '';
+    if (Array.isArray(p && p.files)) {
+      for (const f of p.files) {
+        const abs = dir ? extFile(dir, String(f)) : null;
+        if (abs && fs.existsSync(abs)) code += `${fs.readFileSync(abs, 'utf8')}\n;\n`;
+      }
+    }
+    if (typeof (p && p.code) === 'string') code += p.code;
+    if (!code.trim()) return { ok: false, error: 'Nothing to inject' };
+    extTabInjections.set(tabId, extId);
+    try {
+      const r = await wc.executeJavaScript(code, true);
+      return { ok: true, result: r };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err) };
+    }
+  });
+  // Chrome delivers tabs.sendMessage to the tab's scripts; ours live in the
+  // page world, so the page preload gets it and answers back with the
+  // sendResponse value.
+  const pageMsgSeq = { n: 0 };
+  const pageMsgWaiters = new Map(); // reqId -> { resolve, timer }
+  ipcMain.on('page-ext-response', (e, p) => {
+    const w = pageMsgWaiters.get(p && p.reqId);
+    if (!w) return;
+    clearTimeout(w.timer);
+    pageMsgWaiters.delete(p.reqId);
+    w.resolve(p.resp);
+  });
   ipcMain.handle('ext-storage-get', async (e, p) => {
     const s = readExtStorage(p && p.extId);
     return s[p && p.area] || {};
@@ -1448,6 +1736,17 @@ function registerIpc() {
     let bgUrl = '';
     if (ctx) { try { bgUrl = ctx.contents.getURL(); } catch { /* destroyed */ } }
     const sender = { id: p.extId, url: bgUrl, title: '', tab: null };
+    // Web page target: hand the message to the page preload, which runs the
+    // page's runtime.onMessage listeners and returns their sendResponse value.
+    if (/^https?:/i.test(wcUrl(target))) {
+      const reqId = ++pageMsgSeq.n;
+      const resp = new Promise((resolve) => {
+        const timer = setTimeout(() => { pageMsgWaiters.delete(reqId); resolve(undefined); }, 5000);
+        pageMsgWaiters.set(reqId, { resolve, timer });
+      });
+      target.send('page-ext-msg', { msg: p.msg, sender, reqId });
+      return await resp;
+    }
     return await dispatchToContext(target, p.extId, p.msg, sender);
   });
   ipcMain.handle('ext-tabs-remove', async (e, tabId) => {
@@ -1615,6 +1914,11 @@ app.on('web-contents-created', (event, contents) => {
     if (contents.getType() !== 'webview') return;
     const url = contents.getURL();
     if (!/^https?:/i.test(url)) return;
+    // Externally-connectable page: give it chrome.runtime in its own world
+    // before any of its later scripts can want it.
+    if (externallyConnectableIds(url).length) {
+      try { await contents.executeJavaScript(extPageBridgeCode(), true); } catch { /* gone */ }
+    }
     const code = await extInjectForUrl(url).catch(() => null);
     if (code) { try { await contents.executeJavaScript(code); } catch { /* page CSP; ignore */ } }
   });
@@ -1695,20 +1999,47 @@ app.whenReady().then(() => {
   // from larp-ext:// pages are touched.
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     try {
-      // Header names reach us in wire case, not a guaranteed 'Origin' key.
-      let origin = '';
-      const rh = details.requestHeaders || {};
-      for (const k of Object.keys(rh)) if (k.toLowerCase() === 'origin') { origin = rh[k]; break; }
-      if (/^larp-ext:\/\//i.test(origin)) {
-        const headers = new Map((details.responseHeaders || []).map((h) => [String(h.name).toLowerCase(), h.value]));
-        headers.set('access-control-allow-origin', origin);
-        headers.set('access-control-allow-credentials', 'true');
-        if (String(details.method).toUpperCase() === 'OPTIONS') {
-          if (!headers.has('access-control-allow-methods')) headers.set('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS');
-          if (!headers.has('access-control-allow-headers')) headers.set('access-control-allow-headers', '*');
-          if (!headers.has('access-control-max-age')) headers.set('access-control-max-age', '600');
+      // Origin arrives via the onBeforeSendHeaders capture; wire-case scan
+      // as a fallback for Electron versions that do expose requestHeaders.
+      const info = extRequestInfo.get(details.id) || null;
+      extRequestInfo.delete(details.id);
+      let origin = (info && info.origin) || '';
+      let asked = (info && info.acrh) || '';
+      if (!origin) {
+        const rh = details.requestHeaders || {};
+        for (const k of Object.keys(rh)) {
+          const lower = k.toLowerCase();
+          if (lower === 'origin') origin = String(rh[k]);
+          if (lower === 'access-control-request-headers') asked = String(rh[k]);
         }
-        cb({ responseHeaders: [...headers].map(([name, value]) => ({ name, value })) });
+      }
+      if (/^larp-ext:\/\//i.test(origin)) {
+        // Plain object form: Electron/Chromium reliably applies Record<string,
+        // string[]> response headers; the {name,value}[] form was accepted but
+        // the CORS check still saw the unmodified response.
+        // Electron hands responseHeaders as Record<string,string[]> in some
+        // versions and {name,value}[] in others; iterating the wrong shape
+        // throws and the CORS pass silently evaporates.
+        const raw = details.responseHeaders || {};
+        const headers = {};
+        if (Array.isArray(raw)) { for (const h of raw) headers[String(h.name)] = h.value; }
+        else { for (const k of Object.keys(raw)) headers[k] = raw[k]; }
+        const drop = (n) => { for (const k of Object.keys(headers)) if (k.toLowerCase() === n) delete headers[k]; };
+        drop('access-control-allow-origin');
+        drop('access-control-allow-credentials');
+        headers['Access-Control-Allow-Origin'] = [origin];
+        headers['Access-Control-Allow-Credentials'] = ['true'];
+        if (String(details.method).toUpperCase() === 'OPTIONS') {
+          drop('access-control-allow-methods');
+          drop('access-control-allow-headers');
+          drop('access-control-max-age');
+          headers['Access-Control-Allow-Methods'] = ['GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS'];
+          // Echo what the request asked for: with credentials the wildcard is
+          // treated literally and every non-simple header would be rejected.
+          headers['Access-Control-Allow-Headers'] = [asked || '*'];
+          headers['Access-Control-Max-Age'] = ['600'];
+        }
+        cb({ responseHeaders: headers });
         return;
       }
     } catch { /* fall through to the untouched response */ }

@@ -146,6 +146,14 @@ What actually runs:
 - **`chrome.i18n`** — `_locales` messages with `$1` placeholders.
 - **`chrome.runtime.getURL`** — resolves to the built-in `larp-ext://` scheme,
   so extension assets (icons, HTML, `web_accessible_resources`) load from disk.
+- **`chrome.scripting.executeScript`** — real injection into the tab: `files`
+  read from the extension directory, `func` + `args` serialized, results
+  returned.
+- **External messaging** — pages an extension whitelists in
+  `externally_connectable` get `chrome.runtime.sendMessage` / `connect` /
+  `onMessage`, and the extension gets `onMessageExternal` /
+  `onConnectExternal` with a real `sender` (page URL, origin, tab). This is
+  what account sign-in flows use.
 
 **Not available:** MV3 module-type (`"type": "module"`) service workers,
 `chrome.debugger`, `chrome.webRequest`, `declarativeNetRequest`,

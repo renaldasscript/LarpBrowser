@@ -44,4 +44,72 @@ contextBridge.exposeInMainWorld('__larpExt', {
   // webview pages -> renderer (used by the Web Store "Add to Chrome" hook;
   // the renderer treats every payload as untrusted and always confirms)
   sendToHost: (channel, payload) => { try { ipcRenderer.sendToHost(String(channel), payload); } catch { /* not a webview */ } },
+  // scripting / external messaging
+  scriptingExecute: (p) => ipcRenderer.invoke('ext-scripting-execute', p),
+  externalPortPost: (pid, msg) => ipcRenderer.invoke('ext-external-port-post', { portId: pid, from: 'ext', msg }),
+  externalPortDisconnect: (pid) => ipcRenderer.invoke('ext-external-port-disconnect', { portId: pid, from: 'ext' }),
+  onExternalPortMsg: (cb) => ipcRenderer.on('ext-external-port-msg', (_e, p) => cb(p)),
+  onExternalPortDisconnect: (cb) => ipcRenderer.on('ext-external-port-disconnect', (_e, p) => cb(p)),
 });
+
+// ---- web page bridge (externally connectable messaging) ----
+// Chrome gives a web page chrome.runtime only when an installed extension
+// lists it in externally_connectable. Same gate here; extension contexts
+// (larp-ext://) never enter this branch. The page-facing chrome.runtime is
+// grafted in the page's own world from the values exposed above.
+if (/^https?:$/.test(location.protocol)) {
+  const pagePorts = new Map(); // portId -> { msgL, discL }
+  const pageMsgL = [];
+  ipcRenderer.on('ext-external-port-msg', (_e, p) => {
+    const st = pagePorts.get(p && p.portId);
+    if (!st) return;
+    st.msgL.slice().forEach((f) => { try { f(p.msg); } catch { /* page error */ } });
+  });
+  ipcRenderer.on('ext-external-port-disconnect', (_e, p) => {
+    const st = pagePorts.get(p && p.portId);
+    if (!st) return;
+    pagePorts.delete(p.portId);
+    st.discL.slice().forEach((f) => { try { f(); } catch { /* page error */ } });
+  });
+  ipcRenderer.on('page-ext-msg', (_e, p) => {
+    const responded = { done: false };
+    const sendResponse = (resp) => {
+      if (responded.done) return;
+      responded.done = true;
+      if (p.reqId) ipcRenderer.send('page-ext-response', { reqId: p.reqId, resp });
+    };
+    pageMsgL.slice().forEach((f) => { try { f(p.msg, p.sender || {}, sendResponse); } catch { /* page error */ } });
+  });
+  let allowed = [];
+  try { allowed = ipcRenderer.sendSync('ext-external-config', String(location.href || '')) || []; } catch { allowed = []; }
+  if (Array.isArray(allowed) && allowed.length) {
+    contextBridge.exposeInMainWorld('__larpPageExt', {
+      sendMessage: (extId, msg) => ipcRenderer.invoke('ext-external-send', { extId, msg }).then((r) => {
+        if (!r || !r.ok) return Promise.reject(new Error((r && r.error) || 'Could not establish connection. Receiving end does not exist.'));
+        return { noResponse: !r.responded, value: r.response };
+      }),
+      connect: (extId, name) => ipcRenderer.invoke('ext-external-connect', { extId, name }).then((r) => {
+        if (!r || !r.ok) return r || { ok: false };
+        pagePorts.set(r.portId, { msgL: [], discL: [] });
+        return r;
+      }),
+      portListen: (portId, kind, cb) => {
+        const st = pagePorts.get(portId);
+        if (!st || typeof cb !== 'function') return;
+        (kind === 'disconnect' ? st.discL : st.msgL).push(cb);
+      },
+      portPost: (portId, msg) => {
+        if (!pagePorts.has(portId)) return;
+        ipcRenderer.invoke('ext-external-port-post', { portId, from: 'page', msg }).catch(() => {});
+      },
+      portDisconnect: (portId) => {
+        if (!pagePorts.has(portId)) return;
+        pagePorts.delete(portId);
+        ipcRenderer.invoke('ext-external-port-disconnect', { portId, from: 'page' }).catch(() => {});
+      },
+      onMessage: (cb) => { if (typeof cb === 'function') pageMsgL.push(cb); },
+    });
+    // The chrome.runtime graft itself runs from the main process at
+    // dom-ready (world 0 guaranteed); this preload only exposes the bridge.
+  }
+}
