@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS = {
   splashEnabled: true, splashDurationMs: 2200, splashUrl: '',
   bgUrl: '', bgType: '', bgSound: false, bgDim: true,
   customCss: '', customJs: '', runPageJs: false, pageJs: '',
+  restoreSession: true,
 };
 
 const SEARCH_ENGINES = {
@@ -36,7 +37,7 @@ const el = {};
  'btn-settings','settings','settings-close','scrim','bookmarkbar','toasts','win-min','win-max','win-close',
  'signin','signin-close','profile-status','profile-name','profile-email','signin-save','signin-signout',
  'set-theme','set-accent','set-bg','set-chrome-bg','set-text','set-radius','radius-out','set-fontsize','fontsize-out',
- 'set-font','set-font-custom','set-density','set-bookmarkbar','set-show-home','set-show-profile','set-show-shield',
+ 'set-font','set-font-custom','set-density','set-bookmarkbar','set-restore-session','set-show-home','set-show-profile','set-show-shield',
  'set-splash-enabled','set-splash-ms','splashms-out','set-splash-url','splash-preview',
  'set-search','set-custom-search','set-home','set-block','set-https-first','set-webrtc','set-proxy-mode','set-proxy-rules',
  'set-custom-css','set-custom-js','set-run-page-js','set-page-js',
@@ -61,6 +62,8 @@ const el = {};
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
  'dl-btn','dl-panel','dl-list','dl-empty','dl-clear','dl-close',
  'menu-new-tab','menu-downloads','menu-extensions','menu-print','menu-clear-data','menu-help','menu-exit',
+ 'menu-new-private','menu-passwords',
+ 'pw-bar','pw-bar-text','pw-save','pw-dismiss','pw-modal','pw-close','pw-list','pw-empty',
  'zoom-out','zoom-in','zoom-pct','zoom-reset',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
 
@@ -102,6 +105,17 @@ try {
 } catch { /* storage unavailable */ }
 
 function saveSettings() { localStorage.setItem('larp.settings', JSON.stringify(state.settings)); }
+// ---------- session restore ----------
+let sessionTimer = null;
+function sessionSnapshot() {
+  const urls = state.tabs.filter((t) => !t.private && t.url && /^https?:/i.test(t.url)).map((t) => t.url);
+  const active = activeTab();
+  return { tabs: urls.slice(0, 25), active: active && !active.private ? Math.max(0, urls.indexOf(active.url)) : 0 };
+}
+function saveSessionSoon() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(() => { try { localStorage.setItem('larp.session', JSON.stringify(sessionSnapshot())); } catch { /* storage */ } }, 400);
+}
 function syncToMain() {
   const s = state.settings;
   window.larp.syncConfig({
@@ -171,6 +185,7 @@ function disableVault() {
 function getTab(id) { return state.tabs.find((t) => t.id === id) || null; }
 function activeTab() { return getTab(state.activeId); }
 function safeUrl(wv) { try { return wv.getURL() || ''; } catch { return ''; } }
+function originOf(url) { try { const u = new URL(String(url)); return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.host}` : ''; } catch { return ''; } }
 function canGo(wv, dir) { try { return dir === 'back' ? wv.canGoBack() : wv.canGoForward(); } catch { return false; } }
 function tabLabel(tab) {
   if (tab.title && tab.title !== 'New tab') return tab.title;
@@ -179,9 +194,14 @@ function tabLabel(tab) {
 function renderTabs() {
   el.tabstrip.replaceChildren(...state.tabs.map((tab) => {
     const node = document.createElement('div');
-    node.className = 'tab' + (tab.id === state.activeId ? ' active' : '') + (tab.loading ? ' loading' : '');
+    node.className = 'tab' + (tab.id === state.activeId ? ' active' : '') + (tab.loading ? ' loading' : '') + (tab.private ? ' private' : '');
+    if (tab.private) node.title = 'Private tab — nothing saved';
     let favicon;
-    if (tab.favicon) {
+    if (tab.private) {
+      favicon = document.createElement('span');
+      favicon.className = 'tab-favicon';
+      favicon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+    } else if (tab.favicon) {
       favicon = document.createElement('img');
       favicon.className = 'tab-favicon-img';
       favicon.src = tab.favicon;
@@ -251,9 +271,16 @@ function wireWebview(tab, webview) {
     const bm = state.bookmarks.find((b) => b.url === url);
     if (bm && bm.favicon !== tab.favicon) { bm.favicon = tab.favicon; void persistBookmarks(); }
   });
-  webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); updateStoreBar(); });
-  webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); updateStoreBar(); });
+  webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); updateStoreBar(); saveSessionSoon(); });
+  webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); updateStoreBar(); saveSessionSoon(); });
   webview.addEventListener('ipc-message', (e) => {
+    if (e.channel === 'pw-save') {
+      try {
+        const data = JSON.parse(String(e.args && e.args[0] || '{}'));
+        if (data.password) showPwBar(originOf(safeUrl(webview) || tab.url), data.username || '', String(data.password));
+      } catch { /* malformed */ }
+      return;
+    }
     if (e.channel === 'zoom-wheel') {
       const arg = e.args && e.args[0];
       const deltaY = Number(arg && arg.deltaY) || 0;
@@ -299,6 +326,9 @@ function createWebview(tab, url) {
   const webview = document.createElement('webview');
   webview.className = 'webview';
   webview.setAttribute('allowpopups', '');
+  // Private tabs live in an in-memory partition: cookies, cache and logins
+  // vanish with the app, and nothing is saved or autofilled there.
+  if (tab.private) webview.setAttribute('partition', 'private');
   webview.setAttribute('src', url);
   el.views.appendChild(webview);
   tab.webview = webview;
@@ -313,19 +343,22 @@ function createWebview(tab, url) {
   }
   activate(tab.id);
 }
-function createTab(url) {
-  const tab = { id: crypto.randomUUID(), title: 'New tab', url: '', loading: false, webview: null, favicon: '' };
+function createTab(url, opts) {
+  const tab = { id: crypto.randomUUID(), title: 'New tab', url: '', loading: false, webview: null, favicon: '', private: Boolean(opts && opts.private) };
   state.tabs.push(tab);
   if (url) openInTab(tab, url); else activate(tab.id);
   renderTabs();
+  saveSessionSoon();
   return tab;
 }
 function closeTab(id) {
   const index = state.tabs.findIndex((t) => t.id === id); if (index === -1) return;
   const [tab] = state.tabs.splice(index, 1);
   const closedUrl = tab.webview ? safeUrl(tab.webview) || tab.url : tab.url;
-  if (closedUrl && /^https?:/i.test(closedUrl)) recordClosedTab({ url: closedUrl, title: tab.title });
+  if (!tab.private && closedUrl && /^https?:/i.test(closedUrl)) recordClosedTab({ url: closedUrl, title: tab.title });
   if (tab.webview) tab.webview.remove();
+  if (tab.private && !state.tabs.some((t) => t.private)) void window.larp.privateClear();
+  saveSessionSoon();
   if (state.activeId === id) {
     const next = state.tabs[index] || state.tabs[index - 1] || null;
     if (next) activate(next.id); else createTab();
@@ -525,6 +558,7 @@ function syncSettingsInputs() {
   el.setFont.value = s.font; el.setFontCustom.value = s.fontCustom || '';
   el.setDensity.value = s.density;
   el.setBookmarkbar.checked = s.showBookmarkBar; el.setShowHome.checked = s.showHome;
+  el.setRestoreSession.checked = s.restoreSession !== false;
   el.setShowProfile.checked = s.showProfile; el.setShowShield.checked = s.showShield;
   el.setSplashEnabled.checked = s.splashEnabled; el.setSplashMs.value = s.splashDurationMs; el.splashmsOut.textContent = s.splashDurationMs;
   el.setSplashUrl.value = s.splashUrl || '';
@@ -685,6 +719,48 @@ el.menuPrint.addEventListener('click', async () => {
 el.menuClearData.addEventListener('click', () => el.clearData.click());
 el.menuHelp.addEventListener('click', () => { createTab('https://github.com/renaldasscript/LarpBrowser#readme'); toggleSettings(false); });
 el.menuExit.addEventListener('click', () => window.larp.close());
+el.menuNewPrivate.addEventListener('click', () => { createTab(null, { private: true }); toggleSettings(false); });
+
+// ---------- saved passwords ----------
+let pwPending = null;
+function showPwBar(origin, username, password) {
+  pwPending = { origin, username, password };
+  const host = origin.replace(/^https?:\/\//, '');
+  el.pwBarText.textContent = `Save password for ${host}${username ? ` (${username})` : ''}?`;
+  el.pwBar.classList.remove('hidden');
+}
+function hidePwBar() { pwPending = null; el.pwBar.classList.add('hidden'); }
+el.pwSave.addEventListener('click', async () => {
+  if (!pwPending) { hidePwBar(); return; }
+  const r = await window.larp.pwSave(pwPending);
+  showToast(r && r.ok ? 'Password saved' : ((r && r.output) || 'Could not save password'), !(r && r.ok));
+  hidePwBar();
+});
+el.pwDismiss.addEventListener('click', hidePwBar);
+async function renderPasswords() {
+  let list = [];
+  try { list = await window.larp.pwList(); } catch { list = []; }
+  el.pwEmpty.classList.toggle('hidden', list.length > 0);
+  el.pwList.replaceChildren(...list.map((p) => {
+    const row = document.createElement('div'); row.className = 'ext-row';
+    const info = document.createElement('div'); info.className = 'ext-info';
+    const name = document.createElement('strong'); name.textContent = p.origin;
+    const meta = document.createElement('span'); meta.className = 'ext-meta';
+    meta.textContent = p.username ? `user: ${p.username}` : 'no username saved';
+    info.append(name, meta);
+    const actions = document.createElement('div'); actions.className = 'ext-actions';
+    const del = document.createElement('button'); del.className = 'btn inline danger'; del.textContent = 'Delete';
+    del.addEventListener('click', async () => { await window.larp.pwDelete(p.id); void renderPasswords(); });
+    actions.append(del);
+    row.append(info, actions);
+    return row;
+  }));
+}
+function openPwModal() { el.pwModal.classList.remove('hidden'); void renderPasswords(); }
+function closePwModal() { el.pwModal.classList.add('hidden'); }
+el.menuPasswords.addEventListener('click', () => { toggleSettings(false); openPwModal(); });
+el.pwClose.addEventListener('click', closePwModal);
+el.pwModal.addEventListener('click', (e) => { if (e.target === el.pwModal) closePwModal(); });
 
 // ---------- vault UI ----------
 function renderVaultUi() {
@@ -769,6 +845,7 @@ el.setFont.addEventListener('change', () => updateSetting('font', el.setFont.val
 el.setFontCustom.addEventListener('change', () => updateSetting('fontCustom', el.setFontCustom.value));
 el.setDensity.addEventListener('change', () => updateSetting('density', el.setDensity.value));
 el.setBookmarkbar.addEventListener('change', () => updateSetting('showBookmarkBar', el.setBookmarkbar.checked));
+el.setRestoreSession.addEventListener('change', () => updateSetting('restoreSession', el.setRestoreSession.checked));
 el.setShowHome.addEventListener('change', () => updateSetting('showHome', el.setShowHome.checked));
 el.setShowProfile.addEventListener('change', () => updateSetting('showProfile', el.setShowProfile.checked));
 el.setShowShield.addEventListener('change', () => updateSetting('showShield', el.setShowShield.checked));
@@ -883,6 +960,7 @@ document.addEventListener('keydown', (e) => {
 window.larp.onShortcut((action) => {
   switch (action) {
     case 'new-tab': createTab(); break;
+    case 'new-private-tab': createTab(null, { private: true }); break;
     case 'close-tab': if (state.activeId) closeTab(state.activeId); break;
     case 'focus-address': el.omnibox.focus(); el.omnibox.select(); break;
     case 'reload': reloadActive(false); break;
@@ -1728,7 +1806,15 @@ applySettings();
 renderProfile();
 renderNewTabBookmarks();
 renderVaultUi();
-createTab();
+// Continue where you left off: reopen the last session's tabs (never private
+// ones). A first launch or an empty session falls back to one new tab.
+let restoredTabs = [];
+try { restoredTabs = (JSON.parse(localStorage.getItem('larp.session')) || {}).tabs || []; } catch { restoredTabs = []; }
+if (Array.isArray(restoredTabs) && restoredTabs.length && state.settings.restoreSession !== false) {
+  restoredTabs.filter((u) => typeof u === 'string' && /^https?:/i.test(u)).slice(0, 25).forEach((u) => createTab(u));
+} else {
+  createTab();
+}
 renderWgProfiles();
 renderVpnProviders();
 void renderExtensions();

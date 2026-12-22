@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, session, webContents, protocol, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, webContents, protocol, shell, safeStorage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -91,7 +91,7 @@ const SHORTCUTS = {
   'ctrl+r': 'reload', 'ctrl+shift+r': 'hard-reload', 'alt+left': 'back',
   'alt+right': 'forward', 'ctrl+tab': 'next-tab', 'ctrl+shift+tab': 'prev-tab',
   'ctrl+,': 'settings', f12: 'devtools',
-  'ctrl+j': 'downloads', 'ctrl+p': 'print',
+  'ctrl+j': 'downloads', 'ctrl+p': 'print', 'ctrl+shift+n': 'new-private-tab',
   'ctrl+=': 'zoom-in', 'ctrl++': 'zoom-in', 'ctrl+-': 'zoom-out', 'ctrl+0': 'zoom-reset',
 };
 const PROXY_MODES = new Set(['system', 'direct', 'manual']);
@@ -119,6 +119,38 @@ function persistDownloads() {
 }
 function broadcastDownload(kind, rec) {
   if (win && !win.isDestroyed()) win.webContents.send('download-event', { kind, item: rec });
+}
+
+// ---------- saved passwords ----------
+// Encrypted at rest with the OS keychain (safeStorage → DPAPI on Windows,
+// libsecret/kwallet on Linux). Private tabs never touch this store.
+function passwordsFile() { return path.join(app.getPath('userData'), 'passwords.json'); }
+let savedPasswords = [];
+function loadPasswords() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(passwordsFile(), 'utf8'));
+    if (Array.isArray(raw)) savedPasswords = raw.filter((p) => p && p.id && p.origin && p.enc);
+  } catch { savedPasswords = []; }
+}
+function persistPasswords() {
+  try { fs.writeFileSync(passwordsFile(), JSON.stringify(savedPasswords, null, 2)); } catch { /* best effort */ }
+}
+function pwOrigin(url) {
+  try { const u = new URL(String(url)); return /^https?:$/.test(u.protocol) ? `${u.protocol}//${u.host}` : ''; } catch { return ''; }
+}
+function encryptPw(plain) {
+  try {
+    if (safeStorage.isEncryptionAvailable()) return safeStorage.encryptString(plain).toString('base64');
+  } catch { /* fall through */ }
+  return '';
+}
+function decryptPw(b64) {
+  try { return safeStorage.decryptString(Buffer.from(String(b64), 'base64')); } catch { return ''; }
+}
+function passwordForOrigin(origin) {
+  const hit = savedPasswords.find((p) => p.origin === origin);
+  if (!hit) return null;
+  return { username: hit.username || '', password: decryptPw(hit.enc) };
 }
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
@@ -1318,15 +1350,28 @@ async function saveBackgroundFile(payload) {
 function safeBgName(name) {
   return String(name || 'background').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'background';
 }
+// Every session the browser can load tabs in. Private tabs run in an
+// in-memory partition (no cookies/history/passwords survive the app) but must
+// still follow the same VPN/proxy configuration as normal tabs.
+function browserSessions() {
+  const list = [session.defaultSession];
+  try { list.push(session.fromPartition('private')); } catch { /* no partition support */ }
+  return list;
+}
+async function setProxyAll(cfg) {
+  for (const ses of browserSessions()) {
+    try { await ses.setProxy(cfg); } catch { /* one session failing must not block the other */ }
+  }
+}
 async function applyProxy(config) {
   const mode = PROXY_MODES.has(config.proxyMode) ? config.proxyMode : 'system';
   try {
     if (mode === 'manual') {
       const proxyRules = typeof config.proxyRules === 'string' ? config.proxyRules.trim() : '';
-      if (!proxyRules) { await session.defaultSession.setProxy({ mode: 'system' }); return; }
-      await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules, proxyBypassRules: '<local>' });
+      if (!proxyRules) { await setProxyAll({ mode: 'system' }); return; }
+      await setProxyAll({ mode: 'fixed_servers', proxyRules, proxyBypassRules: '<local>' });
     } else {
-      await session.defaultSession.setProxy({ mode });
+      await setProxyAll({ mode });
     }
   } catch { /* malformed proxy string: keep previous config */ }
 }
@@ -1528,6 +1573,9 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  // Closing the browser window means quitting, even when a hidden extension
+  // background window still exists (window-all-closed never fires then).
+  win.on('closed', () => { win = null; app.quit(); });
 
   let revealed = false;
   const reveal = () => {
@@ -2011,14 +2059,21 @@ function registerIpc() {
         // extension fetches its proxy token from that very host, so without
         // this bypass the token request meets the 407 it is meant to answer.
         if (!bypassParts.includes(p.host)) bypassParts.push(p.host);
-        // URI form: "https=..." speaks plaintext to the proxy (the TLS-only
-        // server just resets), while "https://host:port" makes Chromium do a
-        // real TLS connection and raises the proxy auth challenge properly.
-        const rule = scheme === 'socks4' ? `socks4://${host}`
-          : scheme === 'socks5' ? `socks5://${host}`
-            : scheme === 'https' ? `https://${host}`
-              : `http://${host}`;
-        cfg = { mode: 'fixed_servers', proxyRules: rule };
+        // localhost:9 is the standard "blackhole" sentinel (nothing listens
+        // there) that extensions set while tearing a tunnel down; treating it
+        // as a real proxy just breaks every tab with ERR_CONNECTION_REFUSED.
+        if ((p.host === 'localhost' || p.host === '127.0.0.1') && Number(p.port) === 9) {
+          cfg = { mode: 'direct' };
+        } else {
+          // URI form: "https=..." speaks plaintext to the proxy (the TLS-only
+          // server just resets), while "https://host:port" makes Chromium do a
+          // real TLS connection and raises the proxy auth challenge properly.
+          const rule = scheme === 'socks4' ? `socks4://${host}`
+            : scheme === 'socks5' ? `socks5://${host}`
+              : scheme === 'https' ? `https://${host}`
+                : `http://${host}`;
+          cfg = { mode: 'fixed_servers', proxyRules: rule };
+        }
       } else {
         const parts = [];
         for (const [key, p] of [['http', rules.proxyForHttp], ['https', rules.proxyForHttps], ['ftp', rules.proxyForFtp], ['socks', rules.fallbackProxy]]) {
@@ -2033,7 +2088,7 @@ function registerIpc() {
       else if (pac.url) cfg = { mode: 'pac_script', pacScript: String(pac.url) };
     }
     extProxyValue = v;
-    await session.defaultSession.setProxy(cfg);
+    await setProxyAll(cfg);
     // A challenge answered with no credentials is cached per proxy for the
     // session; after switching proxy that stale "no creds" would block every
     // later attempt, so drop the auth cache on each change.
@@ -2050,7 +2105,7 @@ function registerIpc() {
   }));
   ipcMain.handle('ext-proxy-clear', async () => {
     extProxyValue = null;
-    await session.defaultSession.setProxy({ mode: 'system' });
+    await setProxyAll({ mode: 'system' });
     for (const ctx of extContexts.values()) {
       if (!ctx.contents.isDestroyed()) ctx.contents.send('ext-proxy-changed', { value: { mode: 'system' }, levelOfControl: 'controllable_by_this_extension' });
     }
@@ -2088,6 +2143,35 @@ function registerIpc() {
     const wc = webContents.fromId(Number(tabId));
     if (!wc || wc.isDestroyed()) return false;
     wc.print({});
+    return true;
+  });
+  // ---------- saved passwords ----------
+  ipcMain.handle('pw-list', async () => savedPasswords.map((p) => ({ id: p.id, origin: p.origin, username: p.username || '', createdAt: p.createdAt || 0 })));
+  ipcMain.handle('pw-save', async (e, p) => {
+    const origin = pwOrigin(p && p.origin);
+    if (!origin) return { ok: false };
+    const enc = encryptPw(String((p && p.password) || ''));
+    if (!enc) return { ok: false, output: 'OS encryption is unavailable on this machine.' };
+    const username = String((p && p.username) || '');
+    const existing = savedPasswords.find((x) => x.origin === origin && (x.username || '') === username);
+    if (existing) { existing.enc = enc; existing.updatedAt = Date.now(); }
+    else savedPasswords.push({ id: `pw-${Date.now().toString(36)}-${savedPasswords.length}`, origin, username, enc, createdAt: Date.now() });
+    persistPasswords();
+    return { ok: true };
+  });
+  ipcMain.handle('pw-delete', async (e, id) => {
+    savedPasswords = savedPasswords.filter((x) => x.id !== id);
+    persistPasswords();
+    return true;
+  });
+  // Private tabs share one in-memory partition; when the last one closes,
+  // its cookies/cache go with it.
+  ipcMain.handle('private-clear', async () => {
+    try {
+      const ses = session.fromPartition('private');
+      await ses.clearStorageData();
+      await ses.clearCache();
+    } catch { /* nothing to clear */ }
     return true;
   });
 }
@@ -2137,6 +2221,50 @@ app.on('web-contents-created', (event, contents) => {
         }, { passive: false });
       })();`, true);
     } catch { /* page gone */ }
+    // Password capture + autofill. Skipped for private tabs (their session is
+    // the in-memory partition) so nothing typed there is ever offered to the
+    // store or filled from it.
+    const isPrivate = contents.session !== session.defaultSession;
+    const origin = pwOrigin(url);
+    if (!isPrivate && origin) {
+      try {
+        const saved = passwordForOrigin(origin);
+        const fill = saved
+          ? `(function () {
+              try {
+                var data = ${JSON.stringify(saved)};
+                var pw = document.querySelector('input[type=password]');
+                if (!pw || pw.value) return;
+                var form = pw.closest('form') || document;
+                var user = form.querySelector('input[type=email], input[type=text], input[name*=user i], input[name*=email i], input[autocomplete=username]');
+                var set = function (input, v) {
+                  if (!input) return;
+                  var proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                  proto.set.call(input, v);
+                  input.dispatchEvent(new Event('input', { bubbles: true }));
+                  input.dispatchEvent(new Event('change', { bubbles: true }));
+                };
+                if (user && !user.value) set(user, data.username);
+                if (!pw.value) set(pw, data.password);
+              } catch (e) {}
+            })();`
+          : '';
+        await contents.executeJavaScript(`(function () {
+          if (window.__larpPwHook) return;
+          window.__larpPwHook = 1;
+          document.addEventListener('submit', function (ev) {
+            try {
+              var form = ev.target;
+              if (!form || form.tagName !== 'FORM') return;
+              var pw = form.querySelector('input[type=password]');
+              if (!pw || !pw.value) return;
+              var user = form.querySelector('input[type=email], input[type=text], input[name*=user i], input[name*=email i], input[autocomplete=username]');
+              document.dispatchEvent(new CustomEvent('larp-pw-save', { detail: JSON.stringify({ username: user ? user.value : '', password: pw.value }) }));
+            } catch (e) {}
+          }, true);
+        })();${fill}`, true);
+      } catch { /* page gone */ }
+    }
     const code = await extInjectForUrl(url).catch(() => null);
     if (code) { try { await contents.executeJavaScript(code); } catch { /* page CSP; ignore */ } }
   });
@@ -2208,6 +2336,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   setupSession();
   loadDownloads();
+  loadPasswords();
   // Any .crx that reaches the browser (store button, direct link) installs
   // through the normal pipeline instead of landing in Downloads.
   session.defaultSession.on('will-download', (event, item) => {
@@ -2245,8 +2374,8 @@ app.whenReady().then(() => {
     // Don't brick every page load if Tor/proxy isn't running this session.
     probeProxy(config.proxyRules, 1200).then((r) => {
       if (r.ok) void applyProxy(config);
-      else void session.defaultSession.setProxy({ mode: 'direct' });
-    }).catch(() => void session.defaultSession.setProxy({ mode: 'direct' }));
+      else void setProxyAll({ mode: 'direct' });
+    }).catch(() => void setProxyAll({ mode: 'direct' }));
   } else {
     void applyProxy(config);
   }

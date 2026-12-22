@@ -280,6 +280,16 @@
   </div>
 </div>
 
+<!-- PASSWORDS -->
+<div id="pw-modal" class="modal hidden">
+  <div class="modal-card">
+    <div class="panel-head"><h2>Saved passwords</h2><button id="pw-close" class="iconbtn">×</button></div>
+    <p class="fineprint">Encrypted with your operating system's keychain and stored only on this computer. Autofill runs on matching sites; private tabs never save or fill.</p>
+    <div id="pw-list" class="ext-list"></div>
+    <p class="fineprint" id="pw-empty">No passwords saved yet.</p>
+  </div>
+</div>
+
 <!-- EXTENSIONS -->
 <div id="ext-modal" class="modal hidden">
   <div class="modal-card wide">
@@ -303,7 +313,9 @@
 
     <section class="setting menu-section"><h3>Menu</h3>
       <button id="menu-new-tab" class="menu-item"><span>New tab</span><kbd>Ctrl+T</kbd></button>
+      <button id="menu-new-private" class="menu-item"><span>New private tab</span><kbd>Ctrl+Shift+N</kbd></button>
       <button id="menu-downloads" class="menu-item"><span>Downloads</span><kbd>Ctrl+J</kbd></button>
+      <button id="menu-passwords" class="menu-item"><span>Passwords</span></button>
       <button id="menu-extensions" class="menu-item"><span>Extensions</span></button>
       <div class="menu-item zoom-item"><span>Zoom</span>
         <div class="zoom-controls">
@@ -336,6 +348,7 @@
 
     <section class="setting"><h3>Layout</h3>
       <label class="row"><span>Bookmark bar</span><input id="set-bookmarkbar" type="checkbox"/></label>
+      <label class="row"><span>Restore tabs on startup</span><input id="set-restore-session" type="checkbox"/></label>
       <label class="row"><span>Home button</span><input id="set-show-home" type="checkbox"/></label>
       <label class="row"><span>Profile button</span><input id="set-show-profile" type="checkbox"/></label>
       <label class="row"><span>Privacy shield</span><input id="set-show-shield" type="checkbox"/></label>
@@ -425,7 +438,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.9.2 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 2.0.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 
@@ -433,6 +446,12 @@
   <span id="store-bar-text">Chrome Web Store extension</span>
   <button id="store-install" class="btn primary">Install</button>
   <button id="store-dismiss" class="btn">Not now</button>
+</div>
+
+<div id="pw-bar" class="hidden">
+  <span id="pw-bar-text">Save password for this site?</span>
+  <button id="pw-save" class="btn primary inline">Save</button>
+  <button id="pw-dismiss" class="btn inline">Never</button>
 </div>
 
 <div id="load-error" class="hidden">

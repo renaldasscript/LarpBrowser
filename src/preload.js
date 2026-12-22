@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.9.2';
+let version = '2.0.0';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -55,5 +55,9 @@ contextBridge.exposeInMainWorld('larp', {
   onDownloadEvent: on('download-event'),
   onZoomChanged: on('zoom-changed'),
   printTab: (tabId) => ipcRenderer.invoke('print-tab', tabId),
+  pwList: () => ipcRenderer.invoke('pw-list'),
+  pwSave: (payload) => ipcRenderer.invoke('pw-save', payload),
+  pwDelete: (id) => ipcRenderer.invoke('pw-delete', id),
+  privateClear: () => ipcRenderer.invoke('private-clear'),
   onWindowState: on('window-state'),
 });

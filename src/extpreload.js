@@ -67,6 +67,11 @@ if (/^https?:$/.test(location.protocol)) {
   document.addEventListener('larp-zoom-wheel', (e) => {
     try { ipcRenderer.sendToHost('zoom-wheel', { deltaY: Number(e.detail) || 0 }); } catch { /* not a webview */ }
   });
+  // A login form was submitted: hand the values to the tab host, which asks
+  // the person before anything is stored.
+  document.addEventListener('larp-pw-save', (e) => {
+    try { ipcRenderer.sendToHost('pw-save', String(e.detail || '')); } catch { /* not a webview */ }
+  });
   const pagePorts = new Map(); // portId -> { msgL, discL }
   const pageMsgL = [];
   ipcRenderer.on('ext-external-port-msg', (_e, p) => {
