@@ -138,8 +138,19 @@ if have curl; then
         DEST="$HOME/.local/bin/LarpBrowser.AppImage"
         if curl -fL --progress-bar -o "$DEST" "$URL"; then
           chmod +x "$DEST"
+          # AppImages need libfuse2, which Ubuntu 24.04+ and minimal/container
+          # systems often lack. --appimage-extract-and-run works everywhere,
+          # so use it when FUSE isn't present instead of failing to launch.
+          RUNFLAGS=""
+          if ! (ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'); then RUNFLAGS="--appimage-extract-and-run"; fi
+          LAUNCH="$HOME/.local/bin/larpbrowser"
+          cat > "$LAUNCH" <<EOF
+#!/usr/bin/env bash
+exec "$DEST" $RUNFLAGS "\$@"
+EOF
+          chmod +x "$LAUNCH"
           install_desktop_icon ""
-          make_desktop_entry "$DEST"
+          make_desktop_entry "$LAUNCH"
           RELEASE_OK=1
         fi
       fi
@@ -177,5 +188,5 @@ fi
 
 echo ""
 echo "✓ LarpBrowser installed."
-echo "  Launch:  larbrowser   (or find 'LarpBrowser' in your applications menu)"
+echo "  Launch:  larpbrowser   (or find 'LarpBrowser' in your applications menu)"
 echo "  Debian/Ubuntu/Mint .deb installs launch as:  larpbrowser"
