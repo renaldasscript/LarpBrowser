@@ -154,6 +154,9 @@ What actually runs:
   `onMessage`, and the extension gets `onMessageExternal` /
   `onConnectExternal` with a real `sender` (page URL, origin, tab). This is
   what account sign-in flows use.
+- **`chrome.proxy`** — `settings.set` / `get` / `clear` / `onChange` really
+  change the browser's proxy, so VPN-style extensions can route traffic
+  (verified with Proton VPN: Connect → proxy applied, Disconnect → direct).
 
 **Not available:** MV3 module-type (`"type": "module"`) service workers,
 `chrome.debugger`, `chrome.webRequest`, `declarativeNetRequest`,

@@ -708,6 +708,18 @@ function extRuntimeShim(extId) {
     },
     insertCSS: function (details, cb) { return resolve(cb, Promise.resolve({ ok: false })); },
   };
+  // ---- chrome.proxy (real: changes the browser's proxy settings) ----
+  var proxyChangeL = [];
+  C.proxy = {
+    settings: {
+      get: function (details, cb) { return resolve(cb, B && B.proxyGet ? B.proxyGet() : Promise.resolve({ value: { mode: 'system' }, levelOfControl: 'controllable_by_this_extension' })); },
+      set: function (details, cb) { return resolve(cb, B && B.proxySet ? B.proxySet((details && details.value) || {}) : Promise.resolve()); },
+      clear: function (details, cb) { return resolve(cb, B && B.proxyClear ? B.proxyClear() : Promise.resolve()); },
+      onChange: { addListener: function (f) { if (typeof f === 'function') proxyChangeL.push(f); }, removeListener: function (f) { var i = proxyChangeL.indexOf(f); if (i >= 0) proxyChangeL.splice(i, 1); } },
+    },
+    onProxyError: { addListener: function () {}, removeListener: function () {} },
+  };
+  if (B && B.onProxyChanged) B.onProxyChanged(function (p) { proxyChangeL.slice().forEach(function (f) { try { f(p); } catch (e) {} }); });
   // Namespaces this runtime doesn't implement become callable auto-objects
   // with inert events: a background that merely REGISTERS a listener
   // (permissions.onAdded, proxy.settings.onChange, privacy.*, DNR.*) boots
@@ -745,7 +757,7 @@ function extRuntimeShim(extId) {
       apply: function (t, self, a) { return Reflect.apply(t, self, a); }
     });
   }
-  ['proxy', 'privacy', 'webRequest', 'declarativeNetRequest', 'scripting', 'permissions', 'idle', 'alarms', 'bookmarks', 'history', 'downloads', 'cookies', 'contextMenus', 'omnibox', 'management', 'commands', 'webNavigation', 'offscreen', 'debugger', 'pageCapture', 'tabCapture', 'desktopCapture', 'contentSettings', 'identity', 'power', 'system', 'tts', 'gcm', 'enterprise', 'platformKeys', 'sockets', 'usb', 'serial', 'hid', 'fileSystemProvider', 'documentScan', 'printing', 'printerProvider', 'accessibilityFeatures', 'autofill', 'loginState', 'vpnProvider'].forEach(function (ns) { if (!C[ns]) C[ns] = larpAuto(); });
+  ['privacy', 'webRequest', 'declarativeNetRequest', 'scripting', 'permissions', 'idle', 'alarms', 'bookmarks', 'history', 'downloads', 'cookies', 'contextMenus', 'omnibox', 'management', 'commands', 'webNavigation', 'offscreen', 'debugger', 'pageCapture', 'tabCapture', 'desktopCapture', 'contentSettings', 'identity', 'power', 'system', 'tts', 'gcm', 'enterprise', 'platformKeys', 'sockets', 'usb', 'serial', 'hid', 'fileSystemProvider', 'documentScan', 'printing', 'printerProvider', 'accessibilityFeatures', 'autofill', 'loginState', 'vpnProvider'].forEach(function (ns) { if (!C[ns]) C[ns] = larpAuto(); });
   // Every hand-built event object gains hasListener — extensions check it
   // before re-registering, and the old literals only carried add/remove and
   // threw "t.hasListener is not a function" mid-boot.
@@ -1947,6 +1959,58 @@ function registerIpc() {
   ipcMain.handle('clear-data', async () => {
     await session.defaultSession.clearStorageData();
     await session.defaultSession.clearCache();
+    return true;
+  });
+  // ---------- proxy (chrome.proxy.settings) ----------
+  // Backed by Electron's session proxy: an extension that controls the
+  // browser proxy really changes where traffic goes. Last setter wins, like
+  // Chrome.
+  let extProxyValue = null;
+  const applyExtProxy = async (value) => {
+    const v = value || {};
+    const mode = String(v.mode || 'system');
+    let cfg = { mode: 'system' };
+    if (mode === 'direct') cfg = { mode: 'direct' };
+    else if (mode === 'fixed_servers') {
+      const rules = v.rules || {};
+      const bypass = Array.isArray(rules.bypassList) ? rules.bypassList.join(',') : '';
+      if (rules.singleProxy && rules.singleProxy.host) {
+        const p = rules.singleProxy;
+        const host = `${p.host}:${p.port || 80}`;
+        const scheme = String(p.scheme || 'http');
+        const rule = scheme === 'https' ? `https=${host}` : scheme === 'socks4' ? `socks=${host}` : scheme === 'socks5' ? `socks5=${host}` : host;
+        cfg = { mode: 'fixed_servers', proxyRules: rule };
+      } else {
+        const parts = [];
+        for (const [key, p] of [['http', rules.proxyForHttp], ['https', rules.proxyForHttps], ['ftp', rules.proxyForFtp], ['socks', rules.fallbackProxy]]) {
+          if (p && p.host) parts.push(`${key}=${p.host}:${p.port || 80}`);
+        }
+        if (parts.length) cfg = { mode: 'fixed_servers', proxyRules: parts.join(';') };
+      }
+      if (bypass) cfg.proxyBypassRules = bypass;
+    } else if (mode === 'pac_script') {
+      const pac = v.pacScript || {};
+      if (pac.data) cfg = { mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${Buffer.from(String(pac.data)).toString('base64')}` };
+      else if (pac.url) cfg = { mode: 'pac_script', pacScript: String(pac.url) };
+    }
+    extProxyValue = v;
+    await session.defaultSession.setProxy(cfg);
+    for (const ctx of extContexts.values()) {
+      if (!ctx.contents.isDestroyed()) ctx.contents.send('ext-proxy-changed', { value: extProxyValue, levelOfControl: 'controlled_by_this_extension' });
+    }
+    return true;
+  };
+  ipcMain.handle('ext-proxy-set', async (e, value) => applyExtProxy(value));
+  ipcMain.handle('ext-proxy-get', async () => ({
+    value: extProxyValue || { mode: 'system' },
+    levelOfControl: extProxyValue ? 'controlled_by_this_extension' : 'controllable_by_this_extension',
+  }));
+  ipcMain.handle('ext-proxy-clear', async () => {
+    extProxyValue = null;
+    await session.defaultSession.setProxy({ mode: 'system' });
+    for (const ctx of extContexts.values()) {
+      if (!ctx.contents.isDestroyed()) ctx.contents.send('ext-proxy-changed', { value: { mode: 'system' }, levelOfControl: 'controllable_by_this_extension' });
+    }
     return true;
   });
   // ---------- downloads ----------

@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('__larpExt', {
   externalPortDisconnect: (pid) => ipcRenderer.invoke('ext-external-port-disconnect', { portId: pid, from: 'ext' }),
   onExternalPortMsg: (cb) => ipcRenderer.on('ext-external-port-msg', (_e, p) => cb(p)),
   onExternalPortDisconnect: (cb) => ipcRenderer.on('ext-external-port-disconnect', (_e, p) => cb(p)),
+  proxyGet: () => ipcRenderer.invoke('ext-proxy-get'),
+  proxySet: (value) => ipcRenderer.invoke('ext-proxy-set', value),
+  proxyClear: () => ipcRenderer.invoke('ext-proxy-clear'),
+  onProxyChanged: (cb) => ipcRenderer.on('ext-proxy-changed', (_e, p) => cb(p)),
 });
 
 // ---- web page bridge (externally connectable messaging) ----
