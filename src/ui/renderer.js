@@ -59,6 +59,9 @@ const el = {};
  'set-bg-url','bg-apply-url','bg-file','set-bg-sound','set-bg-dim','bg-clear','bg-status',
  'vault-setup','vault-locked','vault-status','vault-pass','vault-pass2','vault-enable','vault-unlock-pass','vault-unlock','vault-disable',
  'set-config-json','btn-apply-config','btn-export-config','import-config-file','btn-reset-all','clear-data',
+ 'dl-btn','dl-panel','dl-list','dl-empty','dl-clear','dl-close',
+ 'menu-new-tab','menu-downloads','menu-extensions','menu-print','menu-clear-data','menu-help','menu-exit',
+ 'zoom-out','zoom-in','zoom-pct','zoom-reset',
 ].forEach((id) => { el[id.replace(/-([a-z])/g, (_m, c) => c.toUpperCase())] = $(id); });
 
 function loadJSON(key, fallback, oldKey) {
@@ -214,6 +217,7 @@ function activate(id) {
   updateNavState(); updateStar(); updateBrandLogo(); renderTabs();
   try { window.larp.extSetActiveTab(hasPage && tab.webview ? tab.webview.getWebContentsId() : 0); } catch { /* guest not attached yet */ }
   updateStoreBar();
+  renderZoom();
   if (hasPage) { try { tab.webview.focus(); } catch { /* not ready */ } } else { el.ntSearch.focus(); }
 }
 function updateNavState() {
@@ -250,6 +254,14 @@ function wireWebview(tab, webview) {
   webview.addEventListener('did-navigate', (e) => { tab.url = e.url; sync(); updateStoreBar(); });
   webview.addEventListener('did-navigate-in-page', (e) => { if (!e.isMainFrame) return; tab.url = e.url; sync(); updateStoreBar(); });
   webview.addEventListener('ipc-message', (e) => {
+    if (e.channel === 'zoom-wheel') {
+      const arg = e.args && e.args[0];
+      const deltaY = Number(arg && arg.deltaY) || 0;
+      if (!deltaY) return;
+      // Ctrl + wheel: wheel down (positive delta) zooms out, up zooms in.
+      setZoomForTab(tab, (typeof tab.zoom === 'number' ? tab.zoom : 0) + (deltaY < 0 ? 0.5 : -0.5));
+      return;
+    }
     if (e.channel !== 'larp-store-install') return;
     const arg = e.args && e.args[0];
     const id = typeof arg === 'string' ? arg : '';
@@ -558,8 +570,121 @@ function toggleSettings(force) {
   el.settings.classList.toggle('open', open);
   el.scrim.classList.toggle('visible', open);
   el.views.classList.toggle('covered', open);
-  if (open) el.setConfigJson.value = JSON.stringify(state.settings, null, 2);
+  if (open) { el.setConfigJson.value = JSON.stringify(state.settings, null, 2); renderZoom(); }
 }
+
+// ---------- downloads ----------
+function formatBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
+  return `${(n / 1073741824).toFixed(2)} GB`;
+}
+function downloadSummary(d) {
+  if (d.state === 'progressing' || d.state === 'paused') {
+    const pct = d.total > 0 ? Math.round((d.received / d.total) * 100) : 0;
+    return `${d.state === 'paused' ? 'Paused · ' : ''}${pct}%${d.total > 0 ? ` of ${formatBytes(d.total)}` : ''}`;
+  }
+  if (d.state === 'completed') return formatBytes(d.received || d.total || 0);
+  if (d.state === 'interrupted') return 'Interrupted';
+  if (d.state === 'cancelled') return 'Cancelled';
+  return String(d.state || '');
+}
+function renderDownloads() {
+  const list = state.downloads || [];
+  // Chrome hides the downloads button until you have downloaded something.
+  el.dlBtn.classList.toggle('hidden', list.length === 0);
+  el.dlEmpty.classList.toggle('hidden', list.length > 0);
+  el.dlList.textContent = '';
+  for (const d of list) {
+    const row = document.createElement('div');
+    row.className = 'dl-item' + (d.state === 'completed' ? '' : ' active');
+    const pct = d.total > 0 ? Math.min(100, Math.round((d.received / d.total) * 100)) : 0;
+    const barPct = d.state === 'completed' ? 100 : (d.state === 'progressing' ? pct : 0);
+    row.innerHTML = '<div class="dl-line"><span class="dl-name"></span><span class="dl-state"></span></div>'
+      + `<div class="dl-bar"><i style="width:${barPct}%"></i></div>`
+      + `<div class="dl-actions">
+           <button class="mini-btn" data-act="open"${d.state === 'completed' ? '' : ' disabled'}>Open</button>
+           <button class="mini-btn" data-act="show">Folder</button>
+           <button class="mini-btn danger" data-act="remove">✕</button>
+         </div>`;
+    // textContent for anything the file name could carry HTML in.
+    row.querySelector('.dl-name').textContent = d.filename || '';
+    row.querySelector('.dl-state').textContent = downloadSummary(d);
+    row.querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', async () => {
+      const act = b.dataset.act;
+      if (act === 'open') {
+        const r = await window.larp.downloadOpen(d.id);
+        if (r && !r.ok) showToast(r.output || 'Could not open file', true);
+      } else if (act === 'show') {
+        await window.larp.downloadShow(d.id);
+      } else if (act === 'remove') {
+        await window.larp.downloadRemove(d.id);
+        state.downloads = state.downloads.filter((x) => x.id !== d.id);
+        renderDownloads();
+      }
+    }));
+    el.dlList.append(row);
+  }
+}
+function upsertDownload(d) {
+  const list = state.downloads || (state.downloads = []);
+  const i = list.findIndex((x) => x.id === d.id);
+  if (i >= 0) list[i] = d; else list.unshift(d);
+  renderDownloads();
+}
+function toggleDownloads(force) {
+  const open = typeof force === 'boolean' ? force : el.dlPanel.classList.contains('hidden');
+  el.dlPanel.classList.toggle('hidden', !open);
+  if (open) { el.dlPanel.scrollTop = 0; renderDownloads(); }
+}
+window.larp.onDownloadEvent(({ kind, item }) => {
+  upsertDownload(item);
+  if (kind === 'done') {
+    if (item.state === 'completed') showToast(`Downloaded ${item.filename}`);
+    else showToast(`Download failed: ${item.filename}`, true);
+  }
+});
+void window.larp.downloadsList().then((list) => { state.downloads = list || []; renderDownloads(); });
+el.dlBtn.addEventListener('click', () => toggleDownloads());
+el.dlClose.addEventListener('click', () => toggleDownloads(false));
+el.dlClear.addEventListener('click', async () => { await window.larp.downloadClear(); state.downloads = []; renderDownloads(); });
+
+// ---------- zoom ----------
+function zoomPercent(level) { return Math.round(Math.pow(1.2, level) * 100); }
+function currentZoom() { const t = activeTab(); return t && typeof t.zoom === 'number' ? t.zoom : 0; }
+function renderZoom() {
+  const lvl = currentZoom();
+  el.zoomPct.textContent = `${zoomPercent(lvl)}%`;
+  el.zoomIn.disabled = lvl >= 5;
+  el.zoomOut.disabled = lvl <= -5;
+}
+function setZoomForTab(tab, level) {
+  if (!tab || !tab.webview) return;
+  const lvl = Math.max(-5, Math.min(5, Math.round(level * 2) / 2));
+  try { tab.webview.setZoomLevel(lvl); } catch { return; }
+  tab.zoom = lvl;
+  if (tab.id === state.activeId) renderZoom();
+}
+function setZoom(level) { setZoomForTab(activeTab(), level); }
+window.larp.onZoomChanged(({ level }) => { const t = activeTab(); if (t) t.zoom = level; renderZoom(); });
+el.zoomIn.addEventListener('click', () => setZoom(currentZoom() + 0.5));
+el.zoomOut.addEventListener('click', () => setZoom(currentZoom() - 0.5));
+el.zoomReset.addEventListener('click', () => setZoom(0));
+
+// ---------- menu section (inside the settings drawer) ----------
+el.menuNewTab.addEventListener('click', () => { createTab(); toggleSettings(false); });
+el.menuDownloads.addEventListener('click', () => { toggleSettings(false); toggleDownloads(true); });
+el.menuExtensions.addEventListener('click', () => { toggleSettings(false); openExtModal(); });
+el.menuPrint.addEventListener('click', async () => {
+  const t = activeTab();
+  if (!t || !t.webview) { showToast('Nothing to print', true); return; }
+  try { await window.larp.printTab(t.webview.getWebContentsId()); } catch { showToast('Could not print this page', true); }
+});
+el.menuClearData.addEventListener('click', () => el.clearData.click());
+el.menuHelp.addEventListener('click', () => { createTab('https://github.com/renaldasscript/LarpBrowser#readme'); toggleSettings(false); });
+el.menuExit.addEventListener('click', () => window.larp.close());
 
 // ---------- vault UI ----------
 function renderVaultUi() {
@@ -767,6 +892,11 @@ window.larp.onShortcut((action) => {
     case 'next-tab': cycleTab(1); break;
     case 'prev-tab': cycleTab(-1); break;
     case 'settings': toggleSettings(); break;
+    case 'downloads': toggleDownloads(); break;
+    case 'print': el.menuPrint.click(); break;
+    case 'zoom-in': setZoom(currentZoom() + 0.5); break;
+    case 'zoom-out': setZoom(currentZoom() - 0.5); break;
+    case 'zoom-reset': setZoom(0); break;
     case 'devtools': { const wv = activeTab() && activeTab().webview; try { if (wv) wv.openDevTools(); } catch { /* not ready */ } break; }
   }
 });

@@ -58,6 +58,11 @@ contextBridge.exposeInMainWorld('__larpExt', {
 // (larp-ext://) never enter this branch. The page-facing chrome.runtime is
 // grafted in the page's own world from the values exposed above.
 if (/^https?:$/.test(location.protocol)) {
+  // Ctrl + wheel arrives from the page-side capture as a DOM event; forward
+  // it to the tab host, which owns the zoom state.
+  document.addEventListener('larp-zoom-wheel', (e) => {
+    try { ipcRenderer.sendToHost('zoom-wheel', { deltaY: Number(e.detail) || 0 }); } catch { /* not a webview */ }
+  });
   const pagePorts = new Map(); // portId -> { msgL, discL }
   const pageMsgL = [];
   ipcRenderer.on('ext-external-port-msg', (_e, p) => {

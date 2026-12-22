@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, session, webContents, protocol } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, webContents, protocol, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -91,6 +91,8 @@ const SHORTCUTS = {
   'ctrl+r': 'reload', 'ctrl+shift+r': 'hard-reload', 'alt+left': 'back',
   'alt+right': 'forward', 'ctrl+tab': 'next-tab', 'ctrl+shift+tab': 'prev-tab',
   'ctrl+,': 'settings', f12: 'devtools',
+  'ctrl+j': 'downloads', 'ctrl+p': 'print',
+  'ctrl+=': 'zoom-in', 'ctrl++': 'zoom-in', 'ctrl+-': 'zoom-out', 'ctrl+0': 'zoom-reset',
 };
 const PROXY_MODES = new Set(['system', 'direct', 'manual']);
 
@@ -99,6 +101,25 @@ let splashWin = null;
 let splashShownAt = 0;
 let blockerEnabled = true;
 let webrtcGuard = true;
+
+// ---------- downloads ----------
+// Chrome keeps a downloads list across restarts; so do we (downloads.json in
+// the profile). Active entries update live, finished ones stay until removed.
+let downloads = [];
+let downloadSeq = 0;
+function downloadsFile() { return path.join(app.getPath('userData'), 'downloads.json'); }
+function loadDownloads() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(downloadsFile(), 'utf8'));
+    if (Array.isArray(raw)) downloads = raw.filter((d) => d && d.id && d.path);
+  } catch { downloads = []; }
+}
+function persistDownloads() {
+  try { fs.writeFileSync(downloadsFile(), JSON.stringify(downloads.slice(0, 200), null, 2)); } catch { /* best effort */ }
+}
+function broadcastDownload(kind, rec) {
+  if (win && !win.isDestroyed()) win.webContents.send('download-event', { kind, item: rec });
+}
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
 function readConfig() {
@@ -1392,6 +1413,38 @@ function setupSession() {
     item.setSavePath(savePath);
     const name = path.basename(savePath);
     if (win && !win.isDestroyed()) win.webContents.send('download', { state: 'start', name });
+    // .crx installs are extension installs, not user downloads (the store
+    // pipeline takes them over) — keep them out of the list.
+    const url = String(item.getURL() || '');
+    const isCrx = /\.crx($|\?)/i.test(name) || /\.crx($|\?)/i.test(url) || /update2\/crx|service\/crx2|\/crx\?/i.test(url);
+    if (!isCrx) {
+      const rec = {
+        id: `dl-${Date.now().toString(36)}-${++downloadSeq}`,
+        filename: name, path: savePath, url,
+        total: item.getTotalBytes(), received: item.getReceivedBytes(),
+        state: 'progressing', startedAt: Date.now(),
+      };
+      downloads.unshift(rec);
+      downloads = downloads.slice(0, 200);
+      persistDownloads();
+      broadcastDownload('started', rec);
+      item.on('updated', (_e, st) => {
+        if (rec.removed) return;
+        rec.received = item.getReceivedBytes();
+        rec.total = item.getTotalBytes();
+        rec.state = st === 'interrupted' ? 'interrupted' : (item.isPaused() ? 'paused' : 'progressing');
+        broadcastDownload('updated', rec);
+      });
+      item.on('done', (_e, st) => {
+        if (rec.removed) return;
+        rec.state = st;
+        rec.received = item.getReceivedBytes();
+        rec.total = item.getTotalBytes();
+        rec.doneAt = Date.now();
+        persistDownloads();
+        broadcastDownload('done', rec);
+      });
+    }
     item.on('done', (e, state) => {
       if (win && !win.isDestroyed()) win.webContents.send('download', { state, name });
     });
@@ -1896,6 +1949,40 @@ function registerIpc() {
     await session.defaultSession.clearCache();
     return true;
   });
+  // ---------- downloads ----------
+  ipcMain.handle('download-list', async () => downloads);
+  ipcMain.handle('download-open', async (e, id) => {
+    const rec = downloads.find((d) => d.id === id);
+    if (!rec) return { ok: false, output: 'Unknown download.' };
+    if (rec.state !== 'completed') return { ok: false, output: 'Still downloading.' };
+    const err = await shell.openPath(rec.path);
+    return err ? { ok: false, output: err } : { ok: true };
+  });
+  ipcMain.handle('download-show', async (e, id) => {
+    const rec = downloads.find((d) => d.id === id);
+    if (!rec) return false;
+    shell.showItemInFolder(rec.path);
+    return true;
+  });
+  ipcMain.handle('download-remove', async (e, id) => {
+    const rec = downloads.find((d) => d.id === id);
+    if (rec) rec.removed = true;
+    downloads = downloads.filter((d) => d.id !== id);
+    persistDownloads();
+    return true;
+  });
+  ipcMain.handle('download-clear', async () => {
+    downloads.forEach((d) => { d.removed = true; });
+    downloads = [];
+    persistDownloads();
+    return true;
+  });
+  ipcMain.handle('print-tab', async (e, tabId) => {
+    const wc = webContents.fromId(Number(tabId));
+    if (!wc || wc.isDestroyed()) return false;
+    wc.print({});
+    return true;
+  });
 }
 
 app.on('web-contents-created', (event, contents) => {
@@ -1928,6 +2015,21 @@ app.on('web-contents-created', (event, contents) => {
     if (externallyConnectableIds(url).length) {
       try { await contents.executeJavaScript(extPageBridgeCode(), true); } catch { /* gone */ }
     }
+    // Ctrl + wheel over the page: capture it here (the wheel belongs to the
+    // guest, so the UI can't see it), hand it to the preload, the preload
+    // tells the tab host which zooms. preventDefault keeps Chromium from
+    // double-zooming.
+    try {
+      await contents.executeJavaScript(`(function () {
+        if (window.__larpZoomWheel) return;
+        window.__larpZoomWheel = 1;
+        window.addEventListener('wheel', function (e) {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          document.dispatchEvent(new CustomEvent('larp-zoom-wheel', { detail: e.deltaY }));
+        }, { passive: false });
+      })();`, true);
+    } catch { /* page gone */ }
     const code = await extInjectForUrl(url).catch(() => null);
     if (code) { try { await contents.executeJavaScript(code); } catch { /* page CSP; ignore */ } }
   });
@@ -1937,6 +2039,14 @@ app.on('web-contents-created', (event, contents) => {
     if (!action) return;
     e.preventDefault();
     if (win && !win.isDestroyed()) win.webContents.send('shortcut', action);
+  });
+  // Ctrl + mouse wheel inside a page: Chromium reports the intent, we apply
+  // it to that tab and tell the UI so the zoom row stays in sync.
+  contents.on('zoom-changed', (event, zoomDirection) => {
+    if (contents.getType() !== 'webview') return;
+    const level = Math.max(-5, Math.min(5, contents.getZoomLevel() + (zoomDirection === 'in' ? 0.5 : -0.5)));
+    contents.setZoomLevel(level);
+    if (win && !win.isDestroyed()) win.webContents.send('zoom-changed', { level, percent: Math.round(Math.pow(1.2, level) * 100) });
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url) && win && !win.isDestroyed()) win.webContents.send('open-tab', url);
@@ -1957,6 +2067,7 @@ app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
   Menu.setApplicationMenu(null);
   setupSession();
+  loadDownloads();
   // Any .crx that reaches the browser (store button, direct link) installs
   // through the normal pipeline instead of landing in Downloads.
   session.defaultSession.on('will-download', (event, item) => {

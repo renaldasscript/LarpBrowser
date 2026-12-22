@@ -553,3 +553,35 @@ body{background:var(--bg)}
 }
 #update-banner .btn{width:auto;margin-top:0;height:29px}
 #update-text{flex:1;min-width:0}
+
+/* ---------- downloads panel ---------- */
+#dl-panel{
+  position:fixed;top:calc(var(--tab-height) + var(--toolbar-height) + 18px);right:14px;z-index:35;
+  width:min(360px,92vw);max-height:min(460px,70vh);display:flex;flex-direction:column;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--bg-elev) 96%,var(--accent) 4%),var(--bg-elev));
+  border:1px solid var(--border);border-radius:calc(var(--radius) * 1.2);box-shadow:var(--shadow);overflow:hidden;
+}
+.dl-head{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid var(--border);font-size:13px}
+.dl-head-actions{display:flex;align-items:center;gap:6px}
+.dl-list{overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+.dl-item{padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:color-mix(in srgb,var(--bg-input) 55%,transparent)}
+.dl-line{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.dl-name{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-state{color:var(--text-dim);flex:none}
+.dl-bar{height:4px;margin:7px 0;border-radius:99px;background:color-mix(in srgb,var(--text) 10%,transparent);overflow:hidden}
+.dl-bar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .2s}
+.dl-actions{display:flex;gap:6px;justify-content:flex-end}
+#dl-panel .fineprint{padding:0 14px 14px;margin:8px 0 0}
+
+/* ---------- menu section (settings drawer) ---------- */
+.menu-section{display:flex;flex-direction:column;gap:5px}
+.menu-item{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;
+  padding:9px 11px;border-radius:9px;border:1px solid transparent;text-align:left;font-size:12.5px;
+}
+.menu-item:hover{background:color-mix(in srgb,var(--accent) 12%,transparent);border-color:color-mix(in srgb,var(--accent) 22%,transparent)}
+.menu-item kbd{font:10.5px ui-monospace,Consolas,monospace;color:var(--text-dim);border:1px solid var(--border);border-radius:6px;padding:1px 6px;background:var(--bg-input)}
+.zoom-item{cursor:default}
+.zoom-item:hover{background:none;border-color:transparent}
+.zoom-controls{display:flex;align-items:center;gap:6px}
+#zoom-pct{min-width:44px;text-align:center;font-variant-numeric:tabular-nums;color:var(--text-dim)}

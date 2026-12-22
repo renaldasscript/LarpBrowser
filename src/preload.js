@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-let version = '1.8.6';
+let version = '1.9.0';
 try { version = require('../package.json').version || version; } catch { /* keep default */ }
 const on = (channel) => (callback) => {
   const listener = (_e, payload) => callback(payload);
@@ -47,5 +47,13 @@ contextBridge.exposeInMainWorld('larp', {
   onShortcut: on('shortcut'),
   onOpenTab: on('open-tab'),
   onDownload: on('download'),
+  downloadsList: () => ipcRenderer.invoke('download-list'),
+  downloadOpen: (id) => ipcRenderer.invoke('download-open', id),
+  downloadShow: (id) => ipcRenderer.invoke('download-show', id),
+  downloadRemove: (id) => ipcRenderer.invoke('download-remove', id),
+  downloadClear: () => ipcRenderer.invoke('download-clear'),
+  onDownloadEvent: on('download-event'),
+  onZoomChanged: on('zoom-changed'),
+  printTab: (tabId) => ipcRenderer.invoke('print-tab', tabId),
   onWindowState: on('window-state'),
 });

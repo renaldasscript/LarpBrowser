@@ -33,6 +33,7 @@
     <button id="update-pill" class="update-pill checking" title="Checking for updates…"><span class="update-dot"></span><span id="update-pill-label">Checking…</span></button>
     <button id="vpn-btn" class="vpn-pill" title="VPN & onion routing"><span class="vpn-dot"></span><span id="vpn-btn-label">No VPN</span></button>
     <button id="ext-btn" class="vpn-pill ext-pill" title="Extensions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg><span id="ext-btn-label">Extensions</span></button>
+    <button id="dl-btn" class="iconbtn hidden" title="Downloads (Ctrl+J)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><polyline points="7 10 12 15 17 10"/><path d="M5 19h14"/></svg></button>
     <button id="profile-btn" class="avatar" title="Sign in">?</button>
     <button id="btn-settings" class="iconbtn" title="Settings (Ctrl+,)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg></button>
   </div>
@@ -150,6 +151,19 @@
 </main>
 
 <div id="scrim"></div>
+
+<!-- DOWNLOADS -->
+<div id="dl-panel" class="hidden">
+  <div class="dl-head">
+    <strong>Downloads</strong>
+    <div class="dl-head-actions">
+      <button id="dl-clear" class="mini-btn">Clear all</button>
+      <button id="dl-close" class="iconbtn" title="Close">×</button>
+    </div>
+  </div>
+  <div id="dl-list" class="dl-list"></div>
+  <p id="dl-empty" class="fineprint">Nothing downloaded yet. Files you download show up here.</p>
+</div>
 
 <!-- SIGN IN -->
 <div id="signin" class="modal hidden">
@@ -287,6 +301,24 @@
   <div class="panel-head"><h2>Customize LarpBrowser</h2><button id="settings-close" class="iconbtn">×</button></div>
   <div class="panel-body">
 
+    <section class="setting menu-section"><h3>Menu</h3>
+      <button id="menu-new-tab" class="menu-item"><span>New tab</span><kbd>Ctrl+T</kbd></button>
+      <button id="menu-downloads" class="menu-item"><span>Downloads</span><kbd>Ctrl+J</kbd></button>
+      <button id="menu-extensions" class="menu-item"><span>Extensions</span></button>
+      <div class="menu-item zoom-item"><span>Zoom</span>
+        <div class="zoom-controls">
+          <button id="zoom-out" class="mini-btn" title="Zoom out (Ctrl+-)">−</button>
+          <span id="zoom-pct">100%</span>
+          <button id="zoom-in" class="mini-btn" title="Zoom in (Ctrl+=)">+</button>
+          <button id="zoom-reset" class="mini-btn" title="Reset (Ctrl+0)">Reset</button>
+        </div>
+      </div>
+      <button id="menu-print" class="menu-item"><span>Print</span><kbd>Ctrl+P</kbd></button>
+      <button id="menu-clear-data" class="menu-item"><span>Delete browsing data</span></button>
+      <button id="menu-help" class="menu-item"><span>Help</span></button>
+      <button id="menu-exit" class="menu-item"><span>Exit</span></button>
+    </section>
+
     <section class="setting"><h3>Appearance — edit everything</h3>
       <label class="row"><span>Theme</span><select id="set-theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
       <label class="row"><span>Accent</span><input id="set-accent" type="color"/></label>
@@ -393,7 +425,7 @@
       <button id="clear-data" class="btn danger">Clear browsing data</button>
     </section>
 
-    <p class="fineprint">LarpBrowser 1.8.6 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
+    <p class="fineprint">LarpBrowser 1.9.0 · Open source (MIT) · github.com/renaldasscript/LarpBrowser</p>
   </div>
 </aside>
 
