@@ -499,9 +499,18 @@ function extRuntimeShim(extId) {
     });
     return Promise.all(waits).then(function () { return out; });
   };
-  C.runtime.sendMessage = function (msg, cb) {
+  C.runtime.sendMessage = function () {
+    var args = Array.prototype.slice.call(arguments);
+    var cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+    var targetId = ID;
+    var msg;
+    // Chrome has two forms: sendMessage(msg) to your own extension, and
+    // sendMessage(extensionId, msg) to a specific one. Proton's popup uses
+    // the two-arg form with its own id; dropping the payload broke login.
+    if (args.length >= 2 && typeof args[0] === 'string') { targetId = args[0]; msg = args[1]; }
+    else msg = args[0];
     if (!B) { var er = Promise.reject(new Error('Could not establish connection: extension bridge missing.')); if (typeof cb === 'function') { er.catch(function () {}); cb(undefined); } return er; }
-    return resolve(cb, B.sendMessage(ID, msg));
+    return resolve(cb, B.sendMessage(targetId, msg));
   };
   // ---- runtime ports ----
   var portMap = {};
